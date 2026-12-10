@@ -1,0 +1,409 @@
+package com.qiujunawa.mcbridge.client;
+
+import com.qiujunawa.mcbridge.http.BridgeApi;
+import com.qiujunawa.mcbridge.http.BridgeServer;
+import com.qiujunawa.mcbridge.http.Json;
+import com.mojang.blaze3d.platform.NativeImage;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.MultiPlayerGameMode;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+
+/**
+ * Client-side bridge implementation.
+ *
+ * <p>All reads and actions are scheduled on the Minecraft render/game thread. The HTTP
+ * worker thread only waits for the resulting snapshot or action result.</p>
+ */
+@EventBusSubscriber(modid = "mcbridge", value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
+public final class ClientBridge implements BridgeApi {
+
+    private ClientBridge() {
+    }
+
+    @SubscribeEvent
+    public static void onClientSetup(FMLClientSetupEvent event) {
+        BridgeServer.setApi(new ClientBridge());
+    }
+
+    @Override
+    public String side() {
+        return "client";
+    }
+
+    @Override
+    public boolean available() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc != null && mc.player != null && mc.level != null;
+    }
+
+    @Override
+    public Map<String, Object> state() {
+        return onGameThread(this::readState);
+    }
+
+    @Override
+    public List<Map<String, Object>> players() {
+        return onGameThread(this::readPlayers);
+    }
+
+    @Override
+    public Object action(String action, Map<String, Object> args) throws Exception {
+        return switch (action) {
+            case "state" -> readState();
+            case "players" -> readPlayers();
+            case "chat" -> doChat(args);
+            case "command" -> doCommand(args);
+            case "look" -> doLook(args);
+            case "jump" -> doJump();
+            case "attack" -> doAttack(args);
+            case "use" -> doUse(args);
+            case "hotbar_slot" -> doHotbarSlot(args);
+            case "nearby_entities" -> readNearbyEntities(Json.asDouble(args.get("radius"), 16.0));
+            case "block_at" -> readBlockAt(args);
+            default -> throw new IllegalArgumentException("Unknown action: " + action);
+        };
+    }
+
+    @Override
+    public Optional<byte[]> screenshot() {
+        if (!available()) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(onGameThread(this::readScreenshot));
+    }
+
+    private Map<String, Object> readState() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null || mc.level == null) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("available", false);
+            out.put("reason", "No client world is loaded.");
+            return out;
+        }
+
+        LocalPlayer player = mc.player;
+        Level level = mc.level;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("available", true);
+        out.put("player", playerInfo(player));
+        out.put("level", levelInfo(level));
+        out.put("inventory", inventoryInfo(player.getInventory()));
+        out.put("target", targetInfo(mc.hitResult));
+        return out;
+    }
+
+    private List<Map<String, Object>> readPlayers() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null || mc.level == null) {
+            return List.of();
+        }
+        List<Map<String, Object>> players = new ArrayList<>();
+        for (Entity entity : ((ClientLevel) mc.level).entitiesForRendering()) {
+            if (entity instanceof LocalPlayer localPlayer) {
+                players.add(playerInfo(localPlayer));
+            }
+        }
+        return players;
+    }
+
+    private Map<String, Object> playerInfo(LocalPlayer player) {
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("name", player.getName().getString());
+        info.put("uuid", player.getUUID().toString());
+        info.put("x", player.getX());
+        info.put("y", player.getY());
+        info.put("z", player.getZ());
+        info.put("yaw", player.getYRot());
+        info.put("pitch", player.getXRot());
+        info.put("health", player.getHealth());
+        info.put("max_health", player.getMaxHealth());
+        info.put("food", player.getFoodData().getFoodLevel());
+        info.put("dimension", player.level().dimension().location().toString());
+        info.put("hotbar_slot", player.getInventory().selected);
+        return info;
+    }
+
+    private Map<String, Object> levelInfo(Level level) {
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("dimension", level.dimension().location().toString());
+        info.put("day_time", level.getDayTime());
+        return info;
+    }
+
+    private List<Map<String, Object>> inventoryInfo(Inventory inventory) {
+        List<Map<String, Object>> slots = new ArrayList<>();
+        for (int i = 0; i < inventory.items.size(); i++) {
+            ItemStack stack = inventory.items.get(i);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            Map<String, Object> slot = new LinkedHashMap<>();
+            slot.put("slot", i);
+            slot.put("count", stack.getCount());
+            slot.put("name", stack.getHoverName().getString());
+            slots.add(slot);
+        }
+        return slots;
+    }
+
+    private Map<String, Object> targetInfo(HitResult hitResult) {
+        Map<String, Object> info = new LinkedHashMap<>();
+        if (hitResult == null) {
+            info.put("type", "none");
+            return info;
+        }
+        info.put("type", hitResult.getType().name());
+        if (hitResult instanceof BlockHitResult blockHit) {
+            info.put("x", blockHit.getBlockPos().getX());
+            info.put("y", blockHit.getBlockPos().getY());
+            info.put("z", blockHit.getBlockPos().getZ());
+        } else if (hitResult instanceof EntityHitResult entityHit) {
+            Entity entity = entityHit.getEntity();
+            info.put("entity", entity.getName().getString());
+            info.put("x", entity.getX());
+            info.put("y", entity.getY());
+            info.put("z", entity.getZ());
+        }
+        return info;
+    }
+
+    private List<Map<String, Object>> readNearbyEntities(double radius) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null || mc.level == null) {
+            return List.of();
+        }
+        LocalPlayer player = mc.player;
+        List<Map<String, Object>> entities = new ArrayList<>();
+        double radiusSquared = radius * radius;
+        for (Entity entity : ((ClientLevel) mc.level).entitiesForRendering()) {
+            if (entity == player) {
+                continue;
+            }
+            if (!entity.isAlive()) {
+                continue;
+            }
+            if (entity.distanceToSqr(player) > radiusSquared) {
+                continue;
+            }
+            Map<String, Object> info = new LinkedHashMap<>();
+            info.put("name", entity.getName().getString());
+            info.put("type", entity.getType().toString());
+            info.put("x", entity.getX());
+            info.put("y", entity.getY());
+            info.put("z", entity.getZ());
+            if (entity instanceof LivingEntity living) {
+                info.put("health", living.getHealth());
+                info.put("max_health", living.getMaxHealth());
+            }
+            entities.add(info);
+        }
+        return entities;
+    }
+
+    private Map<String, Object> readBlockAt(Map<String, Object> args) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.level == null) {
+            throw new IllegalStateException("No client world is loaded.");
+        }
+        BlockPos pos;
+        if (args.containsKey("x") && args.containsKey("y") && args.containsKey("z")) {
+            pos = new BlockPos(
+                    Json.asInt(args.get("x"), 0),
+                    Json.asInt(args.get("y"), 0),
+                    Json.asInt(args.get("z"), 0)
+            );
+        } else if (mc.hitResult instanceof BlockHitResult blockHit) {
+            pos = blockHit.getBlockPos();
+        } else {
+            throw new IllegalArgumentException("Provide x/y/z or look at a block.");
+        }
+        BlockState state = mc.level.getBlockState(pos);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("x", pos.getX());
+        out.put("y", pos.getY());
+        out.put("z", pos.getZ());
+        out.put("state", state.toString());
+        out.put("block", state.getBlock().toString());
+        return out;
+    }
+
+    private Map<String, Object> doChat(Map<String, Object> args) {
+        String message = Json.asString(args.get("message"), "").trim();
+        if (message.isEmpty()) {
+            throw new IllegalArgumentException("chat requires non-empty message.");
+        }
+        ClientPacketListener connection = Minecraft.getInstance().getConnection();
+        if (connection == null) {
+            throw new IllegalStateException("Not connected to a world.");
+        }
+        connection.sendChat(message);
+        return Map.of("sent", true, "message", message);
+    }
+
+    private Map<String, Object> doCommand(Map<String, Object> args) {
+        String command = Json.asString(args.get("command"), "").trim();
+        if (command.isEmpty()) {
+            throw new IllegalArgumentException("command requires non-empty command text.");
+        }
+        ClientPacketListener connection = Minecraft.getInstance().getConnection();
+        if (connection == null) {
+            throw new IllegalStateException("Not connected to a world.");
+        }
+        connection.sendCommand(command.startsWith("/") ? command.substring(1) : command);
+        return Map.of("sent", true, "command", command);
+    }
+
+    private Map<String, Object> doLook(Map<String, Object> args) {
+        LocalPlayer player = requirePlayer();
+        double yaw = Json.asDouble(args.get("yaw"), player.getYRot());
+        double pitch = Json.asDouble(args.get("pitch"), player.getXRot());
+        player.setYRot((float) yaw);
+        player.setXRot((float) pitch);
+        return Map.of("yaw", yaw, "pitch", pitch);
+    }
+
+    private Map<String, Object> doJump() {
+        LocalPlayer player = requirePlayer();
+        player.jumpFromGround();
+        return Map.of("jumped", true);
+    }
+
+    private Map<String, Object> doAttack(Map<String, Object> args) {
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = requirePlayer();
+        MultiPlayerGameMode gameMode = mc.gameMode;
+        if (gameMode == null || mc.level == null) {
+            throw new IllegalStateException("Client game mode or level is unavailable.");
+        }
+
+        Entity target = null;
+        if (mc.hitResult instanceof EntityHitResult entityHit) {
+            target = entityHit.getEntity();
+        }
+        if (target == null) {
+            double radius = Json.asDouble(args.get("radius"), 8.0);
+            double bestDistance = radius * radius;
+            for (Entity entity : ((ClientLevel) mc.level).entitiesForRendering()) {
+                if (entity == player || !entity.isAlive()) {
+                    continue;
+                }
+                double distance = entity.distanceToSqr(player);
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    target = entity;
+                }
+            }
+        }
+        if (target == null) {
+            throw new IllegalArgumentException("No attackable entity under the crosshair or within radius.");
+        }
+        gameMode.attack(player, target);
+        return Map.of("attacked", true, "target", target.getName().getString());
+    }
+
+    private Map<String, Object> doUse(Map<String, Object> args) {
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = requirePlayer();
+        MultiPlayerGameMode gameMode = mc.gameMode;
+        if (gameMode == null) {
+            throw new IllegalStateException("Client game mode is unavailable.");
+        }
+        if (mc.hitResult instanceof BlockHitResult blockHit) {
+            gameMode.useItemOn(player, InteractionHand.MAIN_HAND, blockHit);
+            return Map.of("used", true, "target", "block");
+        }
+        gameMode.useItem(player, InteractionHand.MAIN_HAND);
+        return Map.of("used", true, "target", "item");
+    }
+
+    private Map<String, Object> doHotbarSlot(Map<String, Object> args) {
+        LocalPlayer player = requirePlayer();
+        int slot = Json.asInt(args.get("slot"), -1);
+        if (slot < 0 || slot > 8) {
+            throw new IllegalArgumentException("hotbar_slot must be between 0 and 8.");
+        }
+        Inventory inventory = player.getInventory();
+        inventory.pickSlot(slot);
+        return Map.of("hotbar_slot", slot);
+    }
+
+    private byte[] readScreenshot() throws IOException {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null || mc.level == null) {
+            throw new IllegalStateException("No client world is loaded.");
+        }
+        NativeImage image = Screenshot.takeScreenshot(mc.getMainRenderTarget());
+        Path tmp = Files.createTempFile("mcbridge-", ".png");
+        try {
+            image.writeToFile(tmp);
+            return Files.readAllBytes(tmp);
+        } finally {
+            Files.deleteIfExists(tmp);
+            image.close();
+        }
+    }
+
+    private LocalPlayer requirePlayer() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null) {
+            throw new IllegalStateException("No local player is available.");
+        }
+        return mc.player;
+    }
+
+
+    private <T> T onGameThread(CheckedSupplier<T> supplier) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null) {
+            throw new IllegalStateException("Minecraft instance is unavailable.");
+        }
+        CompletableFuture<T> future = new CompletableFuture<>();
+        mc.execute(() -> {
+            try {
+                future.complete(supplier.get());
+            } catch (Throwable t) {
+                future.completeExceptionally(t);
+            }
+        });
+        try {
+            return future.get(5, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("Bridge action did not finish on the game thread: " + e.getMessage(), e);
+        }
+    }
+
+    @FunctionalInterface
+    private interface CheckedSupplier<T> {
+        T get() throws Exception;
+    }
+}

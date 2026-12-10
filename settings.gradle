@@ -1,0 +1,8 @@
+pluginManagement {
+    repositories {
+        mavenLocal()
+        gradlePluginPortal()
+        // 国内镜像（BMCLAPI 缓存），替代被阻断的 maven.neoforged.net
+        maven { url = 'https://mirror.sjtu.edu.cn/bmclapi' }
+    }
+}
