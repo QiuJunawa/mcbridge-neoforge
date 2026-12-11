@@ -11,6 +11,8 @@
 
 本方案只讨论扩展方向、可行性、风险与建议顺序，不直接落地代码。
 
+> 第 1 项已按确认口径细化为配对认证与 AI Key 传输设计，见 [auth-pairing-flow.md](auth-pairing-flow.md)：模组生成一次性配对码，会话 Token 存活到游戏进程终止，重启后需重新配对。
+
 ## 笔记拆解
 
 ### 1. URL 深链：`plugins=mc-bridge&token=...`
