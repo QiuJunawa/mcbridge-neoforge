@@ -1,5 +1,6 @@
 package com.qiujunawa.mcbridge.http;
 
+import com.qiujunawa.mcbridge.agent.AgentRuntime;
 import com.qiujunawa.mcbridge.config.BridgeConfig;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -34,6 +35,10 @@ public final class BridgeServer {
         if (api != null) {
             API.set(api);
         }
+    }
+
+    public static BridgeApi activeApi() {
+        return API.get();
     }
 
     public static synchronized void start() {
@@ -85,6 +90,8 @@ public final class BridgeServer {
                 case "/action" -> handleAction(exchange, api, principal);
                 case "/plugins" -> sendJson(exchange, 200, Map.of("plugins", BridgePluginRegistry.summaries()));
                 case "/plugins/register" -> handleRegister(exchange);
+                case "/agent/status" -> sendJson(exchange, 200, AgentRuntime.get().status());
+                case "/ai/credential" -> handleCredential(exchange);
                 default -> sendError(exchange, 404, "Unknown bridge endpoint: " + path);
             }
         } catch (Exception e) {
@@ -199,6 +206,28 @@ public final class BridgeServer {
         } catch (IllegalArgumentException e) {
             sendError(exchange, 400, e.getMessage());
         }
+    }
+
+    private static void handleCredential(HttpExchange exchange) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use POST for /ai/credential.");
+            return;
+        }
+        int maxBody = BridgeConfig.CONFIG.maxBodyKb.get() * 1024;
+        byte[] body = exchange.getRequestBody().readNBytes(maxBody + 1);
+        if (body.length > maxBody) {
+            sendError(exchange, 413, "Request body exceeds configured max_body_kb.");
+            return;
+        }
+        Map<String, Object> request;
+        try {
+            request = Json.asObject(Json.parse(new String(body, StandardCharsets.UTF_8)));
+        } catch (IllegalArgumentException e) {
+            sendError(exchange, 400, "Invalid JSON: " + e.getMessage());
+            return;
+        }
+        AgentRuntime.get().credentials().push(request);
+        sendJson(exchange, 200, Map.of("ok", true, "stored", true));
     }
 
     private static Principal authenticate(HttpExchange exchange) {

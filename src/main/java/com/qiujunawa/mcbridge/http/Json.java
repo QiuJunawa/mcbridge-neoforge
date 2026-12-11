@@ -21,7 +21,7 @@ public final class Json {
         this.source = source == null ? "" : source;
     }
 
-    static Object parse(String text) {
+    public static Object parse(String text) {
         Json parser = new Json(text);
         parser.skipWhitespace();
         Object value = parser.readValue();
@@ -32,7 +32,7 @@ public final class Json {
         return value;
     }
 
-    static String write(Object value) {
+    public static String write(Object value) {
         StringBuilder out = new StringBuilder();
         writeValue(out, value);
         return out.toString();

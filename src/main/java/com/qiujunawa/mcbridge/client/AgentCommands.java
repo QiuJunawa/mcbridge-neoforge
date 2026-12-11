@@ -1,0 +1,115 @@
+package com.qiujunawa.mcbridge.client;
+
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.qiujunawa.mcbridge.agent.AgentRuntime;
+import com.qiujunawa.mcbridge.agent.policy.AccessMode;
+import com.qiujunawa.mcbridge.agent.policy.CmdPolicyMode;
+import com.qiujunawa.mcbridge.config.BridgeConfig;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+
+/** Client-side /ai command for the in-game agent. */
+@EventBusSubscriber(modid = "mcbridge", value = Dist.CLIENT, bus = EventBusSubscriber.Bus.GAME)
+public final class AgentCommands {
+
+    private AgentCommands() {
+    }
+
+    @SubscribeEvent
+    public static void onRegisterCommands(RegisterCommandsEvent event) {
+        if (!FMLEnvironment.dist.isClient()) {
+            return;
+        }
+        event.getDispatcher().register(build("ai"));
+        event.getDispatcher().register(build("mcai"));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> build(String rootName) {
+        return Commands.literal(rootName)
+                .then(Commands.literal("stop").executes(ctx -> stop(ctx.getSource())))
+                .then(Commands.literal("status").executes(ctx -> status(ctx.getSource())))
+                .then(Commands.literal("clear").executes(ctx -> clear(ctx.getSource())))
+                .then(Commands.literal("toggle").executes(ctx -> toggle(ctx.getSource())))
+                .then(Commands.literal("fs-mode")
+                        .then(Commands.argument("mode", StringArgumentType.word())
+                                .executes(ctx -> fsMode(ctx.getSource(), StringArgumentType.getString(ctx, "mode")))))
+                .then(Commands.literal("cmd-mode")
+                        .then(Commands.argument("mode", StringArgumentType.word())
+                                .executes(ctx -> cmdMode(ctx.getSource(), StringArgumentType.getString(ctx, "mode")))))
+                .then(Commands.argument("message", StringArgumentType.greedyString())
+                        .executes(ctx -> submit(ctx.getSource(), StringArgumentType.getString(ctx, "message"))));
+    }
+
+    private static int submit(CommandSourceStack source, String message) {
+        if (!BridgeConfig.CONFIG.agentEnabled.get()) {
+            feedback(source, "Agent is disabled in mcbridge-common.toml.");
+            return 0;
+        }
+        boolean started = AgentRuntime.get().submit(message);
+        feedback(source, started ? "Agent task submitted." : "Agent is already running; wait or use /ai stop.");
+        return started ? 1 : 0;
+    }
+
+    private static int stop(CommandSourceStack source) {
+        AgentRuntime.get().stop();
+        feedback(source, "Agent stop requested.");
+        return 1;
+    }
+
+    private static int status(CommandSourceStack source) {
+        AgentRuntime runtime = AgentRuntime.get();
+        var status = runtime.status();
+        feedback(source, "mcbridge Agent: state=" + status.get("state")
+                + " model=" + status.get("model")
+                + " source=" + status.get("source")
+                + " messages=" + status.get("messageCount")
+                + " tools=" + status.get("toolCalls")
+                + " fs=" + status.get("fsMode")
+                + " cmd=" + status.get("cmdMode"));
+        String error = String.valueOf(status.get("lastError"));
+        if (!error.isBlank() && !"null".equals(error)) {
+            feedback(source, "Last error: " + error);
+        }
+        return 1;
+    }
+
+    private static int clear(CommandSourceStack source) {
+        AgentRuntime.get().clear();
+        feedback(source, "Agent conversation cleared.");
+        return 1;
+    }
+
+    private static int toggle(CommandSourceStack source) {
+        boolean next = !BridgeConfig.CONFIG.overlayVisible.get();
+        BridgeConfig.CONFIG.overlayVisible.set(next);
+        feedback(source, "Agent overlay " + (next ? "shown" : "hidden") + ".");
+        return 1;
+    }
+
+    private static int fsMode(CommandSourceStack source, String mode) {
+        AccessMode current = BridgeConfig.CONFIG.fsMode.get();
+        AccessMode parsed = AccessMode.parse(mode, current);
+        BridgeConfig.CONFIG.fsMode.set(parsed);
+        feedback(source, "File access mode: " + parsed.name());
+        return 1;
+    }
+
+    private static int cmdMode(CommandSourceStack source, String mode) {
+        CmdPolicyMode current = BridgeConfig.CONFIG.cmdMode.get();
+        CmdPolicyMode parsed = CmdPolicyMode.parse(mode, current);
+        BridgeConfig.CONFIG.cmdMode.set(parsed);
+        feedback(source, "CMD policy: " + parsed.name());
+        return 1;
+    }
+
+    private static void feedback(CommandSourceStack source, String message) {
+        source.sendSuccess(() -> Component.literal(message), false);
+    }
+}

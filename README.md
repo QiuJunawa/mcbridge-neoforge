@@ -35,6 +35,20 @@
 | `token` | 空 | 全局主 Token。为空时只允许回环地址；配置 Token 后，主 Token 拥有全部动作权限，插件独立 Token 按能力清单授权。 |
 | `allow_cors` | `true` | 是否允许浏览器跨域调用。 |
 | `max_body_kb` | `64` | JSON 请求体大小上限。 |
+| `agent_enabled` | `true` | 游戏内 Agent 总开关。 |
+| `overlay_visible` | `true` | 右半边 HUD 叠加层默认显示，可按键或命令切换。 |
+| `workspace_root` | `config/mcbridge/agent-workspace` | Agent 本机文件工作区根目录；相对路径基于 Minecraft 目录解析。 |
+| `fs_mode` | `WORKSPACE` | `WORKSPACE` 工作区内可写；`READ_OUTSIDE` 目录外只读；`ABSOLUTE` 允许主机绝对路径读写。 |
+| `cmd_mode` | `BLOCKLIST` | `BLOCKLIST` 拦截危险命令；`WHITELIST` 只允许白名单；`UNRESTRICTED` 不拦截但记录日志。 |
+| `cmd_whitelist` | 空 | 逗号分隔的命令/前缀白名单，仅 `WHITELIST` 模式生效。 |
+| `cmd_timeout_sec` | `30` | 单次 CMD 超时秒数，硬上限 `120`。 |
+| `cmd_max_output_chars` | `20000` | 单次文件/CMD 工具结果截断字符数。 |
+| `agent_max_loops` | `20` | 单次 Agent 任务最大模型循环轮次。 |
+| `agent_max_tool_calls` | `60` | 单次 Agent 任务最大工具调用次数。 |
+| `agent_base_url` | 空 | 本地兜底 OpenAI 兼容 Base URL；AOH 推送预设优先。 |
+| `agent_api_key` | 空 | 本地兜底 API Key；不写入日志、HUD 正文或工具结果。 |
+| `agent_model` | 空 | 本地兜底模型名。 |
+| `agent_temperature` | `0.3` | 本地兜底采样温度。 |
 
 > 局域网模式建议必须配置 Token，否则同一网络内的设备可以直接调用桥接动作。
 
@@ -84,6 +98,25 @@ curl http://127.0.0.1:25580/plugins
 ```
 
 成功响应包含插件 ID、来源、可信标记和已授权能力清单；不会回显 Token 原文。
+
+### `GET /agent/status`
+
+返回游戏内 Agent 状态、模型来源、消息/工具计数、当前 FS/CMD 模式；响应不包含 API Key 原文。
+
+### `POST /ai/credential`
+
+把 AOH 当前激活的 LLM 预设推送到模组，供游戏内 `/ai` Agent 使用。请求体：
+
+```json
+{
+  "baseUrl": "https://api.example.com/v1",
+  "apiKey": "local-or-aoh-key",
+  "model": "example-model",
+  "temperature": 0.3
+}
+```
+
+成功响应只返回 `{ "ok": true, "stored": true }`，不回传 Key。
 
 ### `GET /state`
 
@@ -173,6 +206,42 @@ curl -X POST http://127.0.0.1:25580/action \
   -d '{"action":"command","args":{"command":"list"}}'
 ```
 
+## 游戏内 Agent
+
+模组内置一个客户端侧 Agent：不打开全屏 `Screen`，而是在屏幕右半边绘制常驻 HUD 叠加层。本地玩家通过聊天命令提交任务；其他玩家聊天不会触发 Agent。
+
+### 命令
+
+| 命令 | 作用 |
+|---|---|
+| `/ai <消息>` | 提交用户消息给游戏内 Agent。 |
+| `/ai stop` | 请求中止当前运行。 |
+| `/ai status` | 查看运行状态、模型来源、消息/工具计数和模式。 |
+| `/ai clear` | 清空当前会话历史。 |
+| `/ai toggle` | 显示/隐藏叠加层。 |
+| `/ai fs-mode workspace\|read-outside\|absolute` | 切换文件访问模式。 |
+| `/ai cmd-mode blocklist\|whitelist\|unrestricted` | 切换 CMD 策略模式。 |
+
+默认快捷键为 `G`，可在原版控制选项中修改；`/mcai` 为预留别名。
+
+### 文件工具
+
+`list_files`、`read_file`、`write_file`、`append_file`、`edit_file`、`create_dir`、`move_path`、`delete_path`、`search_files`。路径默认相对工作区；`abs:` 前缀可引用主机绝对路径，但仅在 `ABSOLUTE` 模式下允许写入。
+
+### CMD 工具
+
+`run_cmd` 参数：`command`、`cwd`（可选）、`timeout_sec`（可选）。当前实现只在 Windows 上执行 `cmd.exe /c`；非 Windows 环境返回明确错误。`BLOCKLIST` 拦截格式化、递归删除、关机、账户/防火墙/注册表修改等危险命令；`WHITELIST` 只执行配置前缀；`UNRESTRICTED` 跳过拦截但仍受超时和输出截断约束。
+
+### 游戏工具
+
+`game_state`、`game_players`、`game_chat`、`game_command`、`game_look`、`game_jump`、`game_attack`、`game_use`、`game_hotbar_slot`、`game_nearby_entities`、`game_block_at`。所有游戏动作都调度回客户端线程执行。
+
+### 边界
+
+- 本机文件读写和 CMD 工具第一版只提供给游戏内 Agent，不通过 HTTP 网页前端暴露。
+- 网页前端 AI 仍通过现有 `/action` 触达游戏，包括发送聊天和执行命令。
+- 第一版只支持标准 OpenAI `tool_calls`，不解析文本标签式工具调用；流式输出、对话持久化和消息裁剪作为后续优化。
+
 ## 鉴权
 
 - 未配置全局 Token：只有 `127.0.0.1` / `::1` 来源可匿名调用；已登记插件也可携带独立 Token。
@@ -201,7 +270,11 @@ src/main/java/com/qiujunawa/mcbridge/
 ├── http/BridgeServer.java      # 内嵌 HTTP 服务、路由、鉴权、CORS
 ├── http/BridgePluginRegistry.java # 插件身份、独立 Token、能力清单与持久化
 ├── http/Json.java             # 零依赖 JSON 读取/序列化工具
+├── agent/                    # 会话、LLM 客户端、运行时与工具注册
+├── agent/tool/               # 本机文件、CMD 与游戏动作工具
 ├── client/ClientBridge.java    # 客户端状态、动作、截图实现
+├── client/AgentCommands.java    # /ai 命令注册
+├── client/AgentOverlay.java     # 右半边 HUD 叠加层
 └── server/ServerBridge.java    # 专用服务端状态、命令、查询实现
 ```
 
@@ -211,3 +284,5 @@ src/main/java/com/qiujunawa/mcbridge/
 - 局域网模式必须配置强 Token。
 - `command`、`chat`、`attack`、`use` 等动作会影响游戏内状态或角色行为，应只授权给可信调用方。
 - 本模组不内置 Web 面板；如果需要网页调用，应由外部受控前端通过上述 HTTP 接口接入。
+- 游戏内 Agent 的文件读写与 CMD 执行属于高能力边界；`ABSOLUTE` 文件模式、`UNRESTRICTED` CMD 模式和命令白名单都应由本机用户显式选择。
+- API Key、Token 和密码不得写入工作区文件、聊天消息、HUD 正文或工具结果；本地配置文件仍受本机账号保护。
