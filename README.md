@@ -32,11 +32,13 @@
 | `enabled` | `true` | 是否启动桥接 HTTP 服务。 |
 | `bind_mode` | `LOOPBACK` | `LOOPBACK` 仅绑定 `127.0.0.1`；`LAN` 绑定 `0.0.0.0`，允许局域网设备访问。 |
 | `port` | `25580` | 桥接服务端口。 |
-| `token` | 空 | Bearer Token。为空时只允许回环地址；配置 Token 后，所有调用必须带 `Authorization: Bearer <token>`。 |
+| `token` | 空 | 全局主 Token。为空时只允许回环地址；配置 Token 后，主 Token 拥有全部动作权限，插件独立 Token 按能力清单授权。 |
 | `allow_cors` | `true` | 是否允许浏览器跨域调用。 |
 | `max_body_kb` | `64` | JSON 请求体大小上限。 |
 
 > 局域网模式建议必须配置 Token，否则同一网络内的设备可以直接调用桥接动作。
+
+插件身份清单保存在运行目录下 `config/mcbridge-plugins.json`，支持手动条目和 AOH 同步条目。每个插件可配置独立 Token、启用状态、可信标记和动作能力清单；清单响应不回写 Token 原文。
 
 ## 端点
 
@@ -56,7 +58,32 @@ curl http://127.0.0.1:25580/health
 
 ### `GET /info`
 
-返回当前桥接端、版本、监听模式和可用工具列表。
+返回当前桥接端、版本、监听模式、可用工具列表和当前调用方身份。
+
+### `GET /plugins`
+
+返回已登记插件的摘要，不包含 Token 原文。
+
+```bash
+curl http://127.0.0.1:25580/plugins
+```
+
+### `POST /plugins/register`
+
+登记或更新一个 AOH 同步插件身份。请求体：
+
+```json
+{
+  "id": "aoh-mcbridge",
+  "name": "AOH mcbridge",
+  "token": "plugin-secret",
+  "trusted": true,
+  "capabilities": ["state", "players", "nearby_entities", "block_at"],
+  "note": "synced from AOH"
+}
+```
+
+成功响应包含插件 ID、来源、可信标记和已授权能力清单；不会回显 Token 原文。
 
 ### `GET /state`
 
@@ -148,11 +175,14 @@ curl -X POST http://127.0.0.1:25580/action \
 
 ## 鉴权
 
-- 未配置 Token：只有 `127.0.0.1` / `::1` 来源可调用。
-- 配置 Token：请求头必须携带：
+- 未配置全局 Token：只有 `127.0.0.1` / `::1` 来源可匿名调用；已登记插件也可携带独立 Token。
+- 全局主 Token：拥有全部动作权限。
+- 插件独立 Token：只允许读取类动作和 `capabilities` 清单中列出的动作；未授权动作返回 `403`。
+
+请求头格式：
 
 ```http
-Authorization: Bearer <你的Token>
+Authorization: Bearer <主Token或插件Token>
 ```
 
 Token 比较使用常量时间比较，避免时序侧信道。
@@ -169,6 +199,7 @@ src/main/java/com/qiujunawa/mcbridge/
 ├── config/BridgeConfig.java    # 桥接配置定义
 ├── http/BridgeApi.java        # 桥接端能力接口
 ├── http/BridgeServer.java      # 内嵌 HTTP 服务、路由、鉴权、CORS
+├── http/BridgePluginRegistry.java # 插件身份、独立 Token、能力清单与持久化
 ├── http/Json.java             # 零依赖 JSON 读取/序列化工具
 ├── client/ClientBridge.java    # 客户端状态、动作、截图实现
 └── server/ServerBridge.java    # 专用服务端状态、命令、查询实现

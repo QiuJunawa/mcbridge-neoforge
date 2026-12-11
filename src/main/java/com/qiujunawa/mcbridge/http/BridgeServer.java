@@ -8,13 +8,13 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
+import com.qiujunawa.mcbridge.http.BridgePluginRegistry.Principal;
 
 /**
  * Embedded local HTTP bridge.
@@ -68,7 +68,8 @@ public final class BridgeServer {
                 sendEmpty(exchange, 204);
                 return;
             }
-            if (!authenticated(exchange)) {
+            Principal principal = authenticate(exchange);
+            if (principal == null) {
                 sendError(exchange, 401, "Unauthorized: missing or invalid bearer token.");
                 return;
             }
@@ -77,11 +78,13 @@ public final class BridgeServer {
             BridgeApi api = API.get();
             switch (path) {
                 case "/health" -> sendJson(exchange, 200, Map.of("ok", true, "status", "up"));
-                case "/info" -> sendJson(exchange, 200, info(api));
+                case "/info" -> sendJson(exchange, 200, info(api, principal));
                 case "/state" -> sendJson(exchange, 200, api.state());
                 case "/players" -> sendJson(exchange, 200, Map.of("players", api.players()));
                 case "/screenshot" -> handleScreenshot(exchange, api);
-                case "/action" -> handleAction(exchange, api);
+                case "/action" -> handleAction(exchange, api, principal);
+                case "/plugins" -> sendJson(exchange, 200, Map.of("plugins", BridgePluginRegistry.summaries()));
+                case "/plugins/register" -> handleRegister(exchange);
                 default -> sendError(exchange, 404, "Unknown bridge endpoint: " + path);
             }
         } catch (Exception e) {
@@ -93,7 +96,7 @@ public final class BridgeServer {
         }
     }
 
-    private static Map<String, Object> info(BridgeApi api) {
+    private static Map<String, Object> info(BridgeApi api, Principal principal) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ok", true);
         out.put("side", api.side());
@@ -102,6 +105,13 @@ public final class BridgeServer {
         out.put("bind_mode", BridgeConfig.CONFIG.bindMode.get().name());
         out.put("port", BridgeConfig.CONFIG.port.get());
         out.put("tools", List.copyOf(BridgeConfig.toolList()));
+        out.put("caller", Map.of(
+                "id", principal.id(),
+                "source", principal.source(),
+                "global", principal.global(),
+                "trusted", principal.trusted(),
+                "capabilities", List.copyOf(principal.capabilities())
+        ));
         return out;
     }
 
@@ -115,7 +125,7 @@ public final class BridgeServer {
         sendBytes(exchange, 200, screenshot.get());
     }
 
-    private static void handleAction(HttpExchange exchange, BridgeApi api) throws IOException {
+    private static void handleAction(HttpExchange exchange, BridgeApi api, Principal principal) throws IOException {
         if (!"POST".equals(exchange.getRequestMethod())) {
             sendError(exchange, 405, "Use POST for /action.");
             return;
@@ -141,6 +151,11 @@ public final class BridgeServer {
                 ? (Map<String, Object>) map
                 : Map.of();
 
+        if (!BridgePluginRegistry.allows(principal, action)) {
+            sendError(exchange, 403, "Plugin identity is not allowed to call action: " + action);
+            return;
+        }
+
         try {
             Object result = api.action(action, args);
             sendJson(exchange, 200, Map.of("ok", true, "action", action, "result", result));
@@ -151,20 +166,48 @@ public final class BridgeServer {
         }
     }
 
-    private static boolean authenticated(HttpExchange exchange) {
-        String configuredToken = BridgeConfig.CONFIG.token.get().trim();
-        if (configuredToken.isEmpty()) {
-            return exchange.getRemoteAddress().getAddress().isLoopbackAddress();
+    private static void handleRegister(HttpExchange exchange) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use POST for /plugins/register.");
+            return;
         }
+        int maxBody = BridgeConfig.CONFIG.maxBodyKb.get() * 1024;
+        byte[] body = exchange.getRequestBody().readNBytes(maxBody + 1);
+        if (body.length > maxBody) {
+            sendError(exchange, 413, "Request body exceeds configured max_body_kb.");
+            return;
+        }
+
+        Map<String, Object> request;
+        try {
+            request = Json.asObject(Json.parse(new String(body, StandardCharsets.UTF_8)));
+        } catch (IllegalArgumentException e) {
+            sendError(exchange, 400, "Invalid JSON: " + e.getMessage());
+            return;
+        }
+
+        try {
+            Principal principal = BridgePluginRegistry.register(request);
+            sendJson(exchange, 200, Map.of(
+                    "ok", true,
+                    "registered", true,
+                    "id", principal.id(),
+                    "source", principal.source(),
+                    "trusted", principal.trusted(),
+                    "capabilities", List.copyOf(principal.capabilities())
+            ));
+        } catch (IllegalArgumentException e) {
+            sendError(exchange, 400, e.getMessage());
+        }
+    }
+
+    private static Principal authenticate(HttpExchange exchange) {
+        boolean loopback = exchange.getRemoteAddress().getAddress().isLoopbackAddress();
         String auth = exchange.getRequestHeaders().getFirst("Authorization");
-        if (auth == null || !auth.startsWith("Bearer ")) {
-            return false;
-        }
-        String presented = auth.substring("Bearer ".length());
-        return MessageDigest.isEqual(
-                configuredToken.getBytes(StandardCharsets.UTF_8),
-                presented.getBytes(StandardCharsets.UTF_8)
-        );
+        String presented = auth != null && auth.startsWith("Bearer ")
+                ? auth.substring("Bearer ".length())
+                : null;
+        return BridgePluginRegistry.authenticate(presented, loopback);
     }
 
     private static void applyCors(HttpExchange exchange) {
