@@ -91,6 +91,8 @@ public final class BridgeServer {
                 case "/plugins" -> sendJson(exchange, 200, Map.of("plugins", BridgePluginRegistry.summaries()));
                 case "/plugins/register" -> handleRegister(exchange);
                 case "/agent/status" -> sendJson(exchange, 200, AgentRuntime.get().status());
+                case "/agent/environment" -> handleEnvironment(exchange, api);
+                case "/agent/tool" -> handleAgentTool(exchange, principal);
                 case "/ai/credential" -> handleCredential(exchange);
                 default -> sendError(exchange, 404, "Unknown bridge endpoint: " + path);
             }
@@ -228,6 +230,74 @@ public final class BridgeServer {
         }
         AgentRuntime.get().credentials().push(request);
         sendJson(exchange, 200, Map.of("ok", true, "stored", true));
+    }
+
+    private static void handleEnvironment(HttpExchange exchange, BridgeApi api) throws IOException {
+        if (!"GET".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use GET for /agent/environment.");
+            return;
+        }
+        String layout = queryParam(exchange, "layout");
+        sendJson(exchange, 200, HostEnvironment.snapshot(api, layout));
+    }
+
+    private static void handleAgentTool(HttpExchange exchange, Principal principal) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use POST for /agent/tool.");
+            return;
+        }
+        int maxBody = BridgeConfig.CONFIG.maxBodyKb.get() * 1024;
+        byte[] body = exchange.getRequestBody().readNBytes(maxBody + 1);
+        if (body.length > maxBody) {
+            sendError(exchange, 413, "Request body exceeds configured max_body_kb.");
+            return;
+        }
+
+        Map<String, Object> request;
+        try {
+            request = Json.asObject(Json.parse(new String(body, StandardCharsets.UTF_8)));
+        } catch (IllegalArgumentException e) {
+            sendError(exchange, 400, "Invalid JSON: " + e.getMessage());
+            return;
+        }
+
+        String tool = Json.asString(request.get("tool"), "");
+        Object argsValue = request.getOrDefault("args", Map.of());
+        Map<String, Object> args = argsValue instanceof Map<?, ?> map
+                ? (Map<String, Object>) map
+                : Map.of();
+
+        if (!BridgePluginRegistry.isKnownHostTool(tool)) {
+            sendError(exchange, 404, "Unknown host tool: " + tool);
+            return;
+        }
+        if (!BridgePluginRegistry.allowsHostTool(principal, tool)) {
+            sendError(exchange, 403, "Plugin identity is not allowed to call host tool: " + tool);
+            return;
+        }
+
+        try {
+            String result = AgentRuntime.get().tools().execute(tool, Json.write(args));
+            sendJson(exchange, 200, Map.of("ok", true, "tool", tool, "result", result));
+        } catch (IllegalArgumentException e) {
+            sendError(exchange, 400, e.getMessage());
+        } catch (Exception e) {
+            sendError(exchange, 500, e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    private static String queryParam(HttpExchange exchange, String name) {
+        String query = exchange.getRequestURI().getQuery();
+        if (query == null || query.isBlank()) {
+            return null;
+        }
+        for (String pair : query.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0 && name.equals(pair.substring(0, eq))) {
+                return pair.substring(eq + 1);
+            }
+        }
+        return null;
     }
 
     private static Principal authenticate(HttpExchange exchange) {

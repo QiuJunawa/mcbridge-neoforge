@@ -5,7 +5,9 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.qiujunawa.mcbridge.agent.AgentRuntime;
 import com.qiujunawa.mcbridge.agent.policy.AccessMode;
 import com.qiujunawa.mcbridge.agent.policy.CmdPolicyMode;
+import com.qiujunawa.mcbridge.client.webview.WebViewManager;
 import com.qiujunawa.mcbridge.config.BridgeConfig;
+import com.qiujunawa.mcbridge.config.BridgeConfig.WebViewLayout;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -37,6 +39,13 @@ public final class AgentCommands {
                 .then(Commands.literal("status").executes(ctx -> status(ctx.getSource())))
                 .then(Commands.literal("clear").executes(ctx -> clear(ctx.getSource())))
                 .then(Commands.literal("toggle").executes(ctx -> toggle(ctx.getSource())))
+                .then(Commands.literal("web")
+                        .then(Commands.literal("open").executes(ctx -> webOpen(ctx.getSource())))
+                        .then(Commands.literal("close").executes(ctx -> webClose(ctx.getSource())))
+                        .then(Commands.literal("toggle").executes(ctx -> webToggle(ctx.getSource())))
+                        .then(Commands.literal("full").executes(ctx -> webLayout(ctx.getSource(), WebViewLayout.FULL)))
+                        .then(Commands.literal("panel").executes(ctx -> webLayout(ctx.getSource(), WebViewLayout.PANEL)))
+                        .then(Commands.literal("refresh").executes(ctx -> webRefresh(ctx.getSource()))))
                 .then(Commands.literal("fs-mode")
                         .then(Commands.argument("mode", StringArgumentType.word())
                                 .executes(ctx -> fsMode(ctx.getSource(), StringArgumentType.getString(ctx, "mode")))))
@@ -90,6 +99,36 @@ public final class AgentCommands {
         boolean next = !BridgeConfig.CONFIG.overlayVisible.get();
         BridgeConfig.CONFIG.overlayVisible.set(next);
         feedback(source, "Agent overlay " + (next ? "shown" : "hidden") + ".");
+        return 1;
+    }
+
+    private static int webOpen(CommandSourceStack source) {
+        WebViewManager.get().open();
+        feedback(source, "Embedded webpage opened.");
+        return 1;
+    }
+
+    private static int webClose(CommandSourceStack source) {
+        WebViewManager.get().close();
+        feedback(source, "Embedded webpage closed.");
+        return 1;
+    }
+
+    private static int webToggle(CommandSourceStack source) {
+        WebViewManager.get().toggle();
+        feedback(source, "Embedded webpage toggled.");
+        return 1;
+    }
+
+    private static int webLayout(CommandSourceStack source, WebViewLayout layout) {
+        WebViewManager.get().setLayout(layout);
+        feedback(source, "WebView layout: " + layout.name());
+        return 1;
+    }
+
+    private static int webRefresh(CommandSourceStack source) {
+        WebViewManager.get().refresh();
+        feedback(source, "Embedded webpage refreshed.");
         return 1;
     }
 

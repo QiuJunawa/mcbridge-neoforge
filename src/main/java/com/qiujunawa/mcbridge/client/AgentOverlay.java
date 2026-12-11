@@ -1,6 +1,7 @@
 package com.qiujunawa.mcbridge.client;
 
 import com.qiujunawa.mcbridge.agent.AgentRuntime;
+import com.qiujunawa.mcbridge.client.webview.WebViewManager;
 import com.qiujunawa.mcbridge.config.BridgeConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -27,6 +28,9 @@ public final class AgentOverlay {
     public static void onClientTick(ClientTickEvent.Post event) {
         if (AgentKeyBindings.TOGGLE != null && AgentKeyBindings.TOGGLE.consumeClick()) {
             BridgeConfig.CONFIG.overlayVisible.set(!BridgeConfig.CONFIG.overlayVisible.get());
+        }
+        if (AgentKeyBindings.WEBVIEW_TOGGLE != null && AgentKeyBindings.WEBVIEW_TOGGLE.consumeClick()) {
+            WebViewManager.get().toggle();
         }
     }
 

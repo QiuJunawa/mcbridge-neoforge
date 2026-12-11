@@ -1,6 +1,6 @@
 # MC Bridge — NeoForge 1.21.1 插件/模组桥接
 
-本模组在 Minecraft 进程内嵌一个本地 JSON HTTP 服务，供外部插件、自动化工具或 AI 客户端查询游戏状态、执行动作并读取客户端截图。它不包含、也不修改任何 HTML 前端页面；调用方通过 HTTP/JSON 与模组通信。
+本模组在 Minecraft 进程内嵌一个本地 JSON HTTP 服务，供外部插件、自动化工具或 AI 客户端查询游戏状态、执行动作并读取客户端截图；同时可在游戏内通过 MCEF 打开一个配置好的 AOH 网页 URL。模组自身不生成或修改 HTML 前端页面，调用方通过 HTTP/JSON 与模组通信。
 
 配套 AOH 插件仓库：[`QiuJunawa/AOH_Plugins`](https://github.com/QiuJunawa/AOH_Plugins) 中的 `mcbridge` 插件。
 
@@ -49,6 +49,13 @@
 | `agent_api_key` | 空 | 本地兜底 API Key；不写入日志、HUD 正文或工具结果。 |
 | `agent_model` | 空 | 本地兜底模型名。 |
 | `agent_temperature` | `0.3` | 本地兜底采样温度。 |
+| `webview_enabled` | `true` | 内嵌网页总开关。 |
+| `webview_url` | AOH Pages 默认地址 | 游戏内浏览器打开的基础 URL，可改为本地静态页或自定义地址。 |
+| `webview_layout` | `PANEL` | `FULL` 全屏覆盖；`PANEL` 右侧分栏。窄屏自动回退全屏。 |
+| `webview_panel_width` | `640` | 分栏浏览器宽度；窄屏阈值以下自动按全屏处理。 |
+| `webview_transparent` | `false` | 浏览器背景是否透明；默认不透明以保证可读性。 |
+| `webview_narrow_threshold` | `768` | 窗口宽度低于该值时，分栏自动切换为全屏。 |
+| `webview_reload_on_ready` | `true` | 内嵌环境握手完成后是否重载插件以刷新工具清单。 |
 
 > 局域网模式建议必须配置 Token，否则同一网络内的设备可以直接调用桥接动作。
 
@@ -117,6 +124,31 @@ curl http://127.0.0.1:25580/plugins
 ```
 
 成功响应只返回 `{ "ok": true, "stored": true }`，不回传 Key。
+
+### `GET /agent/environment`
+
+返回内嵌网页可见的真机环境快照：端侧、操作系统、当前 FS/CMD 模式、工作区根目录和可用本机工具清单；不返回 API Key、Token 或浏览器存储内容。
+
+可选 query 参数 `layout=full|panel`，仅用于回传当前布局标记。
+
+### `POST /agent/tool`
+
+调用已注册的本机文件/CMD 工具。请求体：
+
+```json
+{
+  "tool": "read_file",
+  "args": { "path": "notes/a.md" }
+}
+```
+
+成功响应：
+
+```json
+{"ok": true, "tool": "read_file", "result": "{...}"}
+```
+
+文件工具需要 `host_fs` 能力，`run_cmd` 需要 `host_cmd` 能力；全局主 Token 或回环开发身份默认通过校验。工具参数仍受现有工作区、FS 模式、CMD 策略、超时和输出截断约束。
 
 ### `GET /state`
 
@@ -219,10 +251,14 @@ curl -X POST http://127.0.0.1:25580/action \
 | `/ai status` | 查看运行状态、模型来源、消息/工具计数和模式。 |
 | `/ai clear` | 清空当前会话历史。 |
 | `/ai toggle` | 显示/隐藏叠加层。 |
+| `/ai web` | 打开/关闭内嵌网页浏览器。 |
+| `/ai web open\|close\|toggle` | 打开、关闭或切换 WebView。 |
+| `/ai web full\|panel` | 本次切换全屏或右侧分栏布局。 |
+| `/ai web refresh` | 重新加载当前网页。 |
 | `/ai fs-mode workspace\|read-outside\|absolute` | 切换文件访问模式。 |
 | `/ai cmd-mode blocklist\|whitelist\|unrestricted` | 切换 CMD 策略模式。 |
 
-默认快捷键为 `G`，可在原版控制选项中修改；`/mcai` 为预留别名。
+默认 Agent 叠加层快捷键为 `G`，内嵌网页快捷键为 `B`，均可在原版控制选项中修改；`/mcai` 为预留别名。
 
 ### 文件工具
 
@@ -238,8 +274,8 @@ curl -X POST http://127.0.0.1:25580/action \
 
 ### 边界
 
-- 本机文件读写和 CMD 工具第一版只提供给游戏内 Agent，不通过 HTTP 网页前端暴露。
-- 网页前端 AI 仍通过现有 `/action` 触达游戏，包括发送聊天和执行命令。
+- 内嵌网页 AI 可通过 `/agent/tool` 调用本机文件/CMD 工具，但沿用游戏 Agent 的工作区、FS 模式、CMD 策略、超时和输出截断边界；未授权身份返回 `403`。
+- 网页前端 AI 通过现有 `/action` 触达游戏，包括发送聊天和执行命令；其他玩家聊天不会作为 Agent 输入。
 - 第一版只支持标准 OpenAI `tool_calls`，不解析文本标签式工具调用；流式输出、对话持久化和消息裁剪作为后续优化。
 
 ## 鉴权
@@ -275,6 +311,7 @@ src/main/java/com/qiujunawa/mcbridge/
 ├── client/ClientBridge.java    # 客户端状态、动作、截图实现
 ├── client/AgentCommands.java    # /ai 命令注册
 ├── client/AgentOverlay.java     # 右半边 HUD 叠加层
+├── client/webview/              # MCEF 浏览器生命周期、Screen 布局与 URL 参数
 └── server/ServerBridge.java    # 专用服务端状态、命令、查询实现
 ```
 
@@ -283,6 +320,6 @@ src/main/java/com/qiujunawa/mcbridge/
 - 不要在公网暴露桥接端口。
 - 局域网模式必须配置强 Token。
 - `command`、`chat`、`attack`、`use` 等动作会影响游戏内状态或角色行为，应只授权给可信调用方。
-- 本模组不内置 Web 面板；如果需要网页调用，应由外部受控前端通过上述 HTTP 接口接入。
+- 内嵌网页依赖 MCEF/JCEF 客户端前置；MCEF 首次启动会下载 Chromium/JCEF 原生二进制，离线或缺少对应平台二进制时 WebView 不可用。
 - 游戏内 Agent 的文件读写与 CMD 执行属于高能力边界；`ABSOLUTE` 文件模式、`UNRESTRICTED` CMD 模式和命令白名单都应由本机用户显式选择。
 - API Key、Token 和密码不得写入工作区文件、聊天消息、HUD 正文或工具结果；本地配置文件仍受本机账号保护。

@@ -14,6 +14,7 @@ import org.lwjgl.glfw.GLFW;
 public final class AgentKeyBindings {
 
     public static KeyMapping TOGGLE;
+    public static KeyMapping WEBVIEW_TOGGLE;
 
     private AgentKeyBindings() {
     }
@@ -27,6 +28,14 @@ public final class AgentKeyBindings {
                 GLFW.GLFW_KEY_G,
                 KeyMapping.CATEGORY_MISC
         );
+        WEBVIEW_TOGGLE = new KeyMapping(
+                "key.mcbridge.webview_toggle",
+                KeyConflictContext.IN_GAME,
+                InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_B,
+                KeyMapping.CATEGORY_MISC
+        );
         event.register(TOGGLE);
+        event.register(WEBVIEW_TOGGLE);
     }
 }

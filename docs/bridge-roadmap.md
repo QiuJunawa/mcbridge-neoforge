@@ -222,6 +222,28 @@ https://<host>/?plugins=mc-bridge&token=<bridge-token>
 3. 再支持调用 Lua 导出函数与查询返回值。
 4. 最后由 `mcbridge` 桥接端点转发执行请求。
 
+### 5. 内嵌网页与真机工具桥接
+
+#### 已确认设计
+
+- 网页默认隐藏，通过快捷键或 `/ai web` 在游戏内打开；不切换外部浏览器。
+- 模组打开的 URL 携带 `mcbridge=1`、`real_host=1`、`side=client`、`layout`、非敏感 `session` 等参数；API Key 和插件 Token 不进入 URL。
+- 插件先请求 `/agent/environment` 握手，再按环境快照注册游戏工具与条件性本机文件/CMD 工具；握手完成后重载一次插件以刷新工具清单。
+- 本机文件/CMD 工具复用游戏 Agent 的工作区、FS 模式、CMD 白名单/黑名单、超时和输出截断策略。
+- 内嵌网页依赖 MCEF/JCEF 客户端前置；MCEF 首次启动需下载 Chromium/JCEF 原生二进制。
+
+#### HTTP 边界
+
+- `GET /agent/environment`：返回端侧、操作系统、FS/CMD 模式、工作区根目录和可用本机工具清单，不返回 Key/Token。
+- `POST /agent/tool`：分发文件工具（`host_fs` 能力）和 `run_cmd`（`host_cmd` 能力）；未授权身份返回 `403`。
+- 游戏动作继续走现有 `/action`，不混入 `/agent/tool`。
+
+#### 后续复测项
+
+- MCEF 浏览器在 NeoForge 1.21.1 客户端内的纹理释放、窗口缩放、输入焦点和原生二进制下载。
+- HTTPS 远端页面调用回环 HTTP 桥接是否受混合内容/CORS 拦截；必要时改用 MCEF 消息路由或模组本地静态资源入口。
+- 插件重载后不得重复注册工具、重复挂载监听器或残留旧浏览器引用。
+
 ## 推荐总体顺序
 
 1. **先定后端多插件模型**：配置结构、鉴权、能力清单。

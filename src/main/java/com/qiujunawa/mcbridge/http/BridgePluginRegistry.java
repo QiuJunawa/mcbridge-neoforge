@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 /**
  * Registry for manually registered or AOH-synced bridge callers.
  *
@@ -39,6 +40,13 @@ public final class BridgePluginRegistry {
     private static final List<String> READ_ONLY_ACTIONS = List.of(
             "state", "players", "nearby_entities", "block_at"
     );
+
+    private static final Set<String> HOST_FILE_TOOLS = Set.of(
+            "list_files", "read_file", "write_file", "append_file", "edit_file",
+            "create_dir", "move_path", "delete_path", "search_files"
+    );
+
+    private static final Set<String> HOST_CMD_TOOLS = Set.of("run_cmd");
 
     private BridgePluginRegistry() {
     }
@@ -77,6 +85,26 @@ public final class BridgePluginRegistry {
             return true;
         }
         return principal.capabilities().contains(action);
+    }
+
+    public static boolean allowsHostTool(Principal principal, String tool) {
+        if (principal == null) {
+            return false;
+        }
+        if (principal.global()) {
+            return true;
+        }
+        if (HOST_FILE_TOOLS.contains(tool)) {
+            return principal.capabilities().contains("host_fs");
+        }
+        if (HOST_CMD_TOOLS.contains(tool)) {
+            return principal.capabilities().contains("host_cmd");
+        }
+        return false;
+    }
+
+    public static boolean isKnownHostTool(String tool) {
+        return HOST_FILE_TOOLS.contains(tool) || HOST_CMD_TOOLS.contains(tool);
     }
 
     /**

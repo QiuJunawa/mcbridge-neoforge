@@ -32,6 +32,13 @@ public final class BridgeConfig {
         }
     }
 
+    public enum WebViewLayout {
+        /** Browser fills the whole game window. */
+        FULL,
+        /** Browser occupies a right-hand panel; the game remains visible on the left. */
+        PANEL
+    }
+
     public final ModConfigSpec.BooleanValue enabled;
     public final ModConfigSpec.EnumValue<BindMode> bindMode;
     public final ModConfigSpec.IntValue port;
@@ -53,6 +60,14 @@ public final class BridgeConfig {
     public final ModConfigSpec.ConfigValue<String> agentApiKey;
     public final ModConfigSpec.ConfigValue<String> agentModel;
     public final ModConfigSpec.DoubleValue agentTemperature;
+
+    public final ModConfigSpec.BooleanValue webviewEnabled;
+    public final ModConfigSpec.ConfigValue<String> webviewUrl;
+    public final ModConfigSpec.EnumValue<WebViewLayout> webviewLayout;
+    public final ModConfigSpec.IntValue webviewPanelWidth;
+    public final ModConfigSpec.BooleanValue webviewTransparent;
+    public final ModConfigSpec.IntValue webviewNarrowThreshold;
+    public final ModConfigSpec.BooleanValue webviewReloadOnReady;
 
     private BridgeConfig(ModConfigSpec.Builder builder) {
         enabled = builder
@@ -116,6 +131,28 @@ public final class BridgeConfig {
         agentTemperature = builder
                 .comment("Local fallback sampling temperature.")
                 .defineInRange("agent_temperature", 0.3, 0.0, 2.0);
+
+        webviewEnabled = builder
+                .comment("Enable the in-game embedded webpage view.")
+                .define("webview_enabled", true);
+        webviewUrl = builder
+                .comment("Base URL opened by the in-game browser. May be a remote Pages page or a local static HTML file.")
+                .define("webview_url", "https://qiujunawa.github.io/Agent-On-HTML/index-v2.html");
+        webviewLayout = builder
+                .comment("Default embedded browser layout: FULL or PANEL.")
+                .defineEnum("webview_layout", WebViewLayout.PANEL);
+        webviewPanelWidth = builder
+                .comment("Panel browser width in pixels; narrow screens fall back to FULL automatically.")
+                .defineInRange("webview_panel_width", 640, 240, 2000);
+        webviewTransparent = builder
+                .comment("Browser background transparency. Keep false for readability unless the page needs it.")
+                .define("webview_transparent", false);
+        webviewNarrowThreshold = builder
+                .comment("Window width below which PANEL layout automatically falls back to FULL.")
+                .defineInRange("webview_narrow_threshold", 768, 320, 2560);
+        webviewReloadOnReady = builder
+                .comment("Reload the mcbridge plugin once after the in-game environment handshake to refresh tools.")
+                .define("webview_reload_on_ready", true);
     }
 
     public static final ModConfigSpec SPEC;

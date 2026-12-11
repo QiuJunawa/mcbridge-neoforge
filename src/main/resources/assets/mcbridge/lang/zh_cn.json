@@ -1,3 +1,4 @@
 {
-  "key.mcbridge.ai_toggle": "切换 mcbridge Agent 叠加层"
+  "key.mcbridge.ai_toggle": "切换 mcbridge Agent 叠加层",
+  "key.mcbridge.webview_toggle": "打开/关闭 mcbridge 内嵌网页"
 }

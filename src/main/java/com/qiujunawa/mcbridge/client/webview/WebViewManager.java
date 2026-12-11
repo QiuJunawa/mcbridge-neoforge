@@ -1,0 +1,88 @@
+package com.qiujunawa.mcbridge.client.webview;
+
+import com.qiujunawa.mcbridge.config.BridgeConfig;
+import com.qiujunawa.mcbridge.config.BridgeConfig.WebViewLayout;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+
+import java.util.UUID;
+
+/** Owns the in-game embedded browser lifecycle. */
+public final class WebViewManager {
+
+    private static final WebViewManager INSTANCE = new WebViewManager();
+
+    private final String session = UUID.randomUUID().toString();
+    private WebViewScreen activeScreen;
+    private WebViewLayout layoutOverride;
+
+    private WebViewManager() {
+    }
+
+    public static WebViewManager get() {
+        return INSTANCE;
+    }
+
+    public String session() {
+        return session;
+    }
+
+    public synchronized boolean isOpen() {
+        return activeScreen != null;
+    }
+
+    public synchronized void toggle() {
+        if (isOpen()) {
+            close();
+        } else {
+            open();
+        }
+    }
+
+    public synchronized void open() {
+        Minecraft mc = Minecraft.getInstance();
+        if (!BridgeConfig.CONFIG.webviewEnabled.get()) {
+            feedback(mc, "WebView is disabled in mcbridge-common.toml.");
+            return;
+        }
+        if (activeScreen != null) {
+            return;
+        }
+        WebViewLayout layout = layoutOverride != null ? layoutOverride : BridgeConfig.CONFIG.webviewLayout.get();
+        activeScreen = new WebViewScreen(this, session, layout);
+        mc.setScreen(activeScreen);
+    }
+
+    public synchronized void close() {
+        if (activeScreen != null) {
+            activeScreen.closeBrowser();
+            activeScreen = null;
+        }
+        Minecraft.getInstance().setScreen(null);
+    }
+
+    public synchronized void refresh() {
+        if (activeScreen != null) {
+            activeScreen.reloadBrowser();
+        }
+    }
+
+    public synchronized void setLayout(WebViewLayout layout) {
+        this.layoutOverride = layout;
+        if (activeScreen != null) {
+            activeScreen.applyLayout(layout);
+        }
+    }
+
+    synchronized void onScreenClosed(WebViewScreen screen) {
+        if (activeScreen == screen) {
+            activeScreen = null;
+        }
+    }
+
+    private static void feedback(Minecraft mc, String message) {
+        if (mc != null && mc.player != null) {
+            mc.player.sendSystemMessage(Component.literal(message));
+        }
+    }
+}
