@@ -50,7 +50,7 @@
 | `agent_model` | 空 | 本地兜底模型名。 |
 | `agent_temperature` | `0.3` | 本地兜底采样温度。 |
 | `webview_enabled` | `true` | 内嵌网页总开关。 |
-| `webview_url` | AOH Pages 默认地址 | 游戏内浏览器打开的基础 URL，可改为本地静态页或自定义地址。 |
+| `webview_url` | 空（内嵌离线页） | 留空或 `local` 时打开模组内打包的 AOH v2 离线页面；可填远程 URL 覆盖。 |
 | `webview_layout` | `PANEL` | `FULL` 全屏覆盖；`PANEL` 右侧分栏。窄屏自动回退全屏。 |
 | `webview_panel_width` | `640` | 分栏浏览器宽度；窄屏阈值以下自动按全屏处理。 |
 | `webview_transparent` | `false` | 浏览器背景是否透明；默认不透明以保证可读性。 |
@@ -361,6 +361,7 @@ src/main/java/com/qiujunawa/mcbridge/
 - 不要在公网暴露桥接端口。
 - 局域网模式必须配置强 Token。
 - `command`、`chat`、`attack`、`use` 等动作会影响游戏内状态或角色行为，应只授权给可信调用方。
+- 内嵌 AOH v2 页面、KaTeX 静态资源与 mcbridge 插件已打包进模组 JAR，本地页面不依赖 GitHub Pages；访问 LLM 服务仍按用户配置需要联网，本地模型除外。
 - 内嵌网页依赖 MCEF/JCEF 客户端前置；MCEF 首次启动会下载 Chromium/JCEF 原生二进制，离线或缺少对应平台二进制时 WebView 不可用。
 - 游戏内 Agent 的文件读写与 CMD 执行属于高能力边界；`ABSOLUTE` 文件模式、`UNRESTRICTED` CMD 模式和命令白名单都应由本机用户显式选择。
 - API Key、Token 和密码不得写入工作区文件、聊天消息、HUD 正文或工具结果；本地配置文件仍受本机账号保护。

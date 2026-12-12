@@ -58,17 +58,22 @@ public final class WebViewManager {
         }
         WebViewLayout layout = layoutOverride != null ? layoutOverride : BridgeConfig.CONFIG.webviewLayout.get();
         activeScreen = new WebViewScreen(this, session, layout);
+        activeScreen.attach(mc);
         mc.setScreen(activeScreen);
         LOGGER.info("WebView screen opened: layout={}", layout);
     }
 
     public synchronized void close() {
         LOGGER.info("Closing WebView screen.");
-        if (activeScreen != null) {
-            activeScreen.closeBrowser();
-            activeScreen = null;
+        Minecraft mc = Minecraft.getInstance();
+        WebViewScreen screen = activeScreen;
+        activeScreen = null;
+        if (screen != null) {
+            screen.closeBrowser();
         }
-        Minecraft.getInstance().setScreen(null);
+        if (mc != null && mc.screen == screen) {
+            mc.setScreen(null);
+        }
     }
 
     public synchronized void refresh() {

@@ -12,6 +12,7 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.GameRenderer;
@@ -42,6 +43,14 @@ public final class WebViewScreen extends Screen {
         this.manager = manager;
         this.session = session;
         this.layout = layout;
+    }
+
+    /** Binds the Minecraft instance before {@link Minecraft#setScreen} in case a screen event intercepts it. */
+    public void attach(Minecraft mc) {
+        if (mc == null || this.minecraft != null) {
+            return;
+        }
+        init(mc, mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight());
     }
 
     @Override
@@ -103,10 +112,20 @@ public final class WebViewScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        super.render(graphics, mouseX, mouseY, partialTick);
+        Minecraft mc = runtime();
+        if (mc == null) {
+            return;
+        }
+        if (this.minecraft != null) {
+            super.render(graphics, mouseX, mouseY, partialTick);
+        } else {
+            // Defensive path: a Screen should always pass through init(Minecraft, ...) before render.
+            // Keep drawing a local fallback instead of letting Screen.renderBackground dereference a null minecraft.
+            graphics.fill(0, 0, viewWidth(), viewHeight(), 0xFF11151A);
+        }
         graphics.fill(boundsX, boundsY, boundsX + boundsWidth, boundsY + boundsHeight, 0xFF11151A);
         if (browser == null) {
-            graphics.drawString(this.font, "MCEF is unavailable; press the WebView key again to retry.",
+            graphics.drawString(font(), "MCEF is unavailable; press the WebView key again to retry.",
                     boundsX + 8, boundsY + 8, 0xFFD9DEE8, false);
             return;
         }
@@ -128,7 +147,7 @@ public final class WebViewScreen extends Screen {
 
         graphics.fill(closeHandleX, closeHandleY, closeHandleX + CLOSE_HANDLE_SIZE,
                 closeHandleY + CLOSE_HANDLE_SIZE, 0xCC222831);
-        graphics.drawString(this.font, "×", closeHandleX + 5, closeHandleY + 5, 0xFFFFFFFF, true);
+        graphics.drawString(font(), "×", closeHandleX + 5, closeHandleY + 5, 0xFFFFFFFF, true);
     }
 
     @Override
@@ -211,21 +230,23 @@ public final class WebViewScreen extends Screen {
 
     private void resizeBrowser() {
         BridgeConfig config = BridgeConfig.CONFIG;
-        boolean narrow = this.width < config.webviewNarrowThreshold.get();
+        int viewWidth = viewWidth();
+        int viewHeight = viewHeight();
+        boolean narrow = viewWidth < config.webviewNarrowThreshold.get();
         WebViewLayout effective = layout == WebViewLayout.PANEL && narrow ? WebViewLayout.FULL : layout;
 
         if (effective == WebViewLayout.FULL) {
             boundsX = 0;
             boundsY = 0;
-            boundsWidth = this.width;
-            boundsHeight = this.height;
+            boundsWidth = viewWidth;
+            boundsHeight = viewHeight;
         } else {
-            int panelWidth = Math.min(config.webviewPanelWidth.get(), this.width * 60 / 100);
+            int panelWidth = Math.min(config.webviewPanelWidth.get(), viewWidth * 60 / 100);
             panelWidth = Math.max(240, panelWidth);
-            boundsX = this.width - panelWidth;
+            boundsX = viewWidth - panelWidth;
             boundsY = 8;
             boundsWidth = panelWidth;
-            boundsHeight = this.height - 16;
+            boundsHeight = viewHeight - 16;
         }
 
         closeHandleX = boundsX + boundsWidth - CLOSE_HANDLE_SIZE - 4;
@@ -234,6 +255,31 @@ public final class WebViewScreen extends Screen {
         if (browser != null) {
             browser.resize(boundsWidth, boundsHeight);
         }
+    }
+
+    private Minecraft runtime() {
+        return this.minecraft != null ? this.minecraft : Minecraft.getInstance();
+    }
+
+    private Font font() {
+        Minecraft mc = runtime();
+        return this.font != null ? this.font : (mc != null ? mc.font : null);
+    }
+
+    private int viewWidth() {
+        Minecraft mc = runtime();
+        if (this.width > 0) {
+            return this.width;
+        }
+        return mc != null ? mc.getWindow().getGuiScaledWidth() : 854;
+    }
+
+    private int viewHeight() {
+        Minecraft mc = runtime();
+        if (this.height > 0) {
+            return this.height;
+        }
+        return mc != null ? mc.getWindow().getGuiScaledHeight() : 480;
     }
 
     private boolean onCloseHandle(double mouseX, double mouseY) {

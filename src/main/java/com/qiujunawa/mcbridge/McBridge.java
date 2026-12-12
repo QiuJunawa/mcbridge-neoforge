@@ -19,14 +19,14 @@ import org.slf4j.Logger;
 /**
  * Mod entry point for MC Bridge.
  *
- * <p>The mod embeds a local JSON HTTP service. External plugins, AI clients or local
- * tools call the endpoints below; this project does not ship or modify a web page.</p>
+ * <p>The mod embeds a local JSON HTTP service and an offline copy of the AOH v2 UI.
+ * External plugins, AI clients or local tools call the authenticated endpoints below.</p>
  */
 @Mod(McBridge.MODID)
 public final class McBridge {
 
     public static final String MODID = "mcbridge";
-    public static final String MOD_VERSION = "1.4.1";
+    public static final String MOD_VERSION = "1.5.0";
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public McBridge(IEventBus modEventBus, ModContainer modContainer) {

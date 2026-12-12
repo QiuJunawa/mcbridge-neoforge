@@ -22,7 +22,7 @@ import com.qiujunawa.mcbridge.http.BridgePluginRegistry.Principal;
  * Embedded local HTTP bridge.
  *
  * <p>This class exposes the game to an external plugin or AI client over loopback or LAN.
- * It does not serve a web page; callers speak JSON to the endpoints below.</p>
+ * It also serves the bundled offline UI and local plugin library; authenticated actions still use JSON endpoints.</p>
  */
 public final class BridgeServer {
 
@@ -76,6 +76,9 @@ public final class BridgeServer {
                 return;
             }
             String path = exchange.getRequestURI().getPath();
+            if (StaticWebResources.serve(exchange, path)) {
+                return;
+            }
             if ("/auth/start".equals(path) || "/auth/verify".equals(path)) {
                 handlePairing(exchange, path);
                 return;

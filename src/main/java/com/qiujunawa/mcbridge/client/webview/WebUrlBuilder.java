@@ -20,8 +20,9 @@ public final class WebUrlBuilder {
 
     public static String build(BridgeConfig config, String session, WebViewLayout layout) {
         String base = config.webviewUrl.get().trim();
-        if (base.isEmpty()) {
-            base = "https://qiujunawa.github.io/Agent-On-HTML/index-v2.html";
+        if (base.isEmpty() || "local".equalsIgnoreCase(base) || "local://".equalsIgnoreCase(base)
+                || base.startsWith("https://qiujunawa.github.io/Agent-On-HTML/")) {
+            base = "http://127.0.0.1:" + config.port.get() + "/ui/index-v2.html";
         }
 
         URI baseUri = URI.create(base);

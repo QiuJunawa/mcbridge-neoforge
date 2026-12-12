@@ -171,8 +171,8 @@ public final class BridgeConfig {
                 .comment("Enable the in-game embedded webpage view.")
                 .define("webview_enabled", true);
         webviewUrl = builder
-                .comment("Base URL opened by the in-game browser. May be a remote Pages page or a local static HTML file.")
-                .define("webview_url", "https://qiujunawa.github.io/Agent-On-HTML/index-v2.html");
+                .comment("Base URL opened by the in-game browser. Empty or local uses the offline page embedded in this mod; a custom remote URL may still be supplied.")
+                .define("webview_url", "");
         webviewLayout = builder
                 .comment("Default embedded browser layout: FULL or PANEL.")
                 .defineEnum("webview_layout", WebViewLayout.PANEL);
