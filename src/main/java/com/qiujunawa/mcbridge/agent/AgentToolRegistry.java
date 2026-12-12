@@ -47,9 +47,11 @@ public final class AgentToolRegistry {
     }
 
     public List<Map<String, Object>> specs() {
+        // Tool definitions must reach the model unchanged; availability is declared only through
+        // system messages and enforced at execute(), not by editing names, descriptions, or schema.
         List<Map<String, Object>> out = new ArrayList<>();
         for (AgentTool tool : tools) {
-            out.add(spec(tool, isEnabled(tool)));
+            out.add(spec(tool));
         }
         return out;
     }
@@ -100,18 +102,14 @@ public final class AgentToolRegistry {
         return "file";
     }
 
-    private Map<String, Object> spec(AgentTool tool, boolean enabled) {
+    private Map<String, Object> spec(AgentTool tool) {
         Map<String, Object> parameters = new LinkedHashMap<>();
         parameters.put("type", "object");
         parameters.put("properties", tool.properties());
         parameters.put("required", tool.required());
         Map<String, Object> function = new LinkedHashMap<>();
         function.put("name", tool.name());
-        String description = tool.description();
-        if (!enabled) {
-            description = description + "\n[DISABLED] 当前配置禁止调用此工具；工具定义仍保留在请求列表中，但不要发起该工具调用。";
-        }
-        function.put("description", description);
+        function.put("description", tool.description());
         function.put("parameters", parameters);
         Map<String, Object> spec = new LinkedHashMap<>();
         spec.put("type", "function");
