@@ -1,5 +1,6 @@
 package com.qiujunawa.mcbridge.http;
 
+import com.qiujunawa.mcbridge.McBridge;
 import com.qiujunawa.mcbridge.config.BridgeConfig;
 
 import java.util.LinkedHashMap;
@@ -21,7 +22,7 @@ public final class HostEnvironment {
         out.put("available", api.available());
         out.put("hostOs", System.getProperty("os.name", "unknown"));
         out.put("gameVersion", "1.21.1");
-        out.put("modVersion", "1.0.0");
+        out.put("modVersion", McBridge.MOD_VERSION);
         out.put("layout", layout == null || layout.isBlank() ? "panel" : layout);
         out.put("fsMode", config.fsMode.get().name());
         out.put("cmdMode", config.cmdMode.get().name());

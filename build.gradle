@@ -190,6 +190,20 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
 }
 
+tasks.register("checkModVersion") {
+    doLast {
+        def versionSource = file("src/main/java/com/qiujunawa/mcbridge/McBridge.java").text
+        def expected = project.mod_version
+        if (!versionSource.contains("MOD_VERSION = \"" + expected + "\"")) {
+            throw new GradleException("McBridge.MOD_VERSION must match gradle.properties mod_version (expected " + expected + ").")
+        }
+    }
+}
+
+tasks.named("build") {
+    dependsOn "checkModVersion"
+}
+
 // IDEA no longer automatically downloads sources/javadoc jars for dependencies, so we need to explicitly enable the behavior.
 idea {
     module {

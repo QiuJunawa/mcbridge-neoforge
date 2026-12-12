@@ -1,5 +1,6 @@
 package com.qiujunawa.mcbridge.client.webview;
 
+import com.qiujunawa.mcbridge.McBridge;
 import com.qiujunawa.mcbridge.config.BridgeConfig;
 import com.qiujunawa.mcbridge.config.BridgeConfig.WebViewLayout;
 
@@ -30,7 +31,7 @@ public final class WebUrlBuilder {
         query.put("side", "client");
         query.put("host_os", System.getProperty("os.name", "unknown"));
         query.put("game_version", "1.21.1");
-        query.put("mod_version", "1.0.0");
+        query.put("mod_version", McBridge.MOD_VERSION);
         query.put("layout", layout.name().toLowerCase());
         query.put("session", session);
 

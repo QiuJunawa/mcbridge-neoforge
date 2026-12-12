@@ -1,5 +1,6 @@
 package com.qiujunawa.mcbridge.http;
 
+import com.qiujunawa.mcbridge.McBridge;
 import com.qiujunawa.mcbridge.agent.AgentRuntime;
 import com.qiujunawa.mcbridge.config.BridgeConfig;
 import com.sun.net.httpserver.HttpExchange;
@@ -110,7 +111,7 @@ public final class BridgeServer {
         out.put("ok", true);
         out.put("side", api.side());
         out.put("available", api.available());
-        out.put("version", "1.0.0");
+        out.put("version", McBridge.MOD_VERSION);
         out.put("bind_mode", BridgeConfig.CONFIG.bindMode.get().name());
         out.put("port", BridgeConfig.CONFIG.port.get());
         out.put("tools", List.copyOf(BridgeConfig.toolList()));
