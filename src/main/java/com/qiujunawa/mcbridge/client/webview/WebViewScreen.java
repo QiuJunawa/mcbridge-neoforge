@@ -2,6 +2,7 @@ package com.qiujunawa.mcbridge.client.webview;
 
 import com.cinemamod.mcef.MCEF;
 import com.cinemamod.mcef.MCEFBrowser;
+import com.qiujunawa.mcbridge.client.AgentKeyBindings;
 import com.qiujunawa.mcbridge.config.BridgeConfig;
 import com.qiujunawa.mcbridge.config.BridgeConfig.WebViewLayout;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -15,9 +16,13 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.network.chat.Component;
+import com.mojang.logging.LogUtils;
+import org.slf4j.Logger;
 
 /** Screen that hosts one MCEF browser and forwards game input to it. */
 public final class WebViewScreen extends Screen {
+
+    private static final Logger LOGGER = LogUtils.getLogger();
 
     private final WebViewManager manager;
     private final String session;
@@ -28,6 +33,9 @@ public final class WebViewScreen extends Screen {
     private int boundsY;
     private int boundsWidth;
     private int boundsHeight;
+    private int closeHandleX;
+    private int closeHandleY;
+    private static final int CLOSE_HANDLE_SIZE = 18;
 
     public WebViewScreen(WebViewManager manager, String session, WebViewLayout layout) {
         super(Component.literal("MC Bridge WebView"));
@@ -41,10 +49,18 @@ public final class WebViewScreen extends Screen {
         super.init();
         if (browser == null) {
             if (!MCEF.isInitialized() && !MCEF.initialize()) {
+                LOGGER.error("MCEF initialization failed; WebView browser was not created.");
+                resizeBrowser();
                 return;
             }
-            String url = WebUrlBuilder.build(BridgeConfig.CONFIG, session, layout);
-            browser = MCEF.createBrowser(url, BridgeConfig.CONFIG.webviewTransparent.get());
+            try {
+                String url = WebUrlBuilder.build(BridgeConfig.CONFIG, session, layout);
+                browser = MCEF.createBrowser(url, BridgeConfig.CONFIG.webviewTransparent.get());
+                LOGGER.info("MCEF browser created successfully.");
+            } catch (RuntimeException e) {
+                LOGGER.error("MCEF browser creation threw an exception.", e);
+                browser = null;
+            }
         }
         resizeBrowser();
     }
@@ -66,8 +82,13 @@ public final class WebViewScreen extends Screen {
         }
     }
 
+    public boolean isBrowserReady() {
+        return browser != null;
+    }
+
     public void closeBrowser() {
         if (browser != null) {
+            LOGGER.info("Closing MCEF browser.");
             browser.close();
             browser = null;
         }
@@ -83,11 +104,12 @@ public final class WebViewScreen extends Screen {
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         super.render(graphics, mouseX, mouseY, partialTick);
+        graphics.fill(boundsX, boundsY, boundsX + boundsWidth, boundsY + boundsHeight, 0xFF11151A);
         if (browser == null) {
+            graphics.drawString(this.font, "MCEF is unavailable; press the WebView key again to retry.",
+                    boundsX + 8, boundsY + 8, 0xFFD9DEE8, false);
             return;
         }
-
-        graphics.fill(boundsX, boundsY, boundsX + boundsWidth, boundsY + boundsHeight, 0xFF11151A);
 
         RenderSystem.disableDepthTest();
         RenderSystem.setShader(GameRenderer::getPositionTexColorShader);
@@ -103,10 +125,18 @@ public final class WebViewScreen extends Screen {
 
         RenderSystem.setShaderTexture(0, 0);
         RenderSystem.enableDepthTest();
+
+        graphics.fill(closeHandleX, closeHandleY, closeHandleX + CLOSE_HANDLE_SIZE,
+                closeHandleY + CLOSE_HANDLE_SIZE, 0xCC222831);
+        graphics.drawString(this.font, "×", closeHandleX + 5, closeHandleY + 5, 0xFFFFFFFF, true);
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (inside(mouseX, mouseY) && onCloseHandle(mouseX, mouseY)) {
+            manager.close();
+            return true;
+        }
         if (inside(mouseX, mouseY) && browser != null) {
             browser.sendMousePress(localX(mouseX), localY(mouseY), button);
             browser.setFocus(true);
@@ -149,6 +179,11 @@ public final class WebViewScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (AgentKeyBindings.WEBVIEW_TOGGLE != null && AgentKeyBindings.WEBVIEW_TOGGLE.matches(keyCode, scanCode)) {
+            AgentKeyBindings.WEBVIEW_TOGGLE.consumeClick();
+            manager.close();
+            return true;
+        }
         if (browser != null) {
             browser.sendKeyPress(keyCode, scanCode, modifiers);
             browser.setFocus(true);
@@ -193,9 +228,17 @@ public final class WebViewScreen extends Screen {
             boundsHeight = this.height - 16;
         }
 
+        closeHandleX = boundsX + boundsWidth - CLOSE_HANDLE_SIZE - 4;
+        closeHandleY = boundsY + 4;
+
         if (browser != null) {
             browser.resize(boundsWidth, boundsHeight);
         }
+    }
+
+    private boolean onCloseHandle(double mouseX, double mouseY) {
+        return mouseX >= closeHandleX && mouseX < closeHandleX + CLOSE_HANDLE_SIZE
+                && mouseY >= closeHandleY && mouseY < closeHandleY + CLOSE_HANDLE_SIZE;
     }
 
     private boolean inside(double mouseX, double mouseY) {

@@ -4,6 +4,8 @@ import com.qiujunawa.mcbridge.config.BridgeConfig;
 import com.qiujunawa.mcbridge.config.BridgeConfig.WebViewLayout;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import com.mojang.logging.LogUtils;
+import org.slf4j.Logger;
 
 import java.util.UUID;
 
@@ -11,6 +13,7 @@ import java.util.UUID;
 public final class WebViewManager {
 
     private static final WebViewManager INSTANCE = new WebViewManager();
+    private static final Logger LOGGER = LogUtils.getLogger();
 
     private final String session = UUID.randomUUID().toString();
     private WebViewScreen activeScreen;
@@ -46,14 +49,21 @@ public final class WebViewManager {
             return;
         }
         if (activeScreen != null) {
-            return;
+            if (activeScreen.isBrowserReady()) {
+                LOGGER.debug("WebView already open with a ready browser.");
+                return;
+            }
+            LOGGER.info("Replacing failed WebView screen and retrying browser creation.");
+            close();
         }
         WebViewLayout layout = layoutOverride != null ? layoutOverride : BridgeConfig.CONFIG.webviewLayout.get();
         activeScreen = new WebViewScreen(this, session, layout);
         mc.setScreen(activeScreen);
+        LOGGER.info("WebView screen opened: layout={}", layout);
     }
 
     public synchronized void close() {
+        LOGGER.info("Closing WebView screen.");
         if (activeScreen != null) {
             activeScreen.closeBrowser();
             activeScreen = null;
