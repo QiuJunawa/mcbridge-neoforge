@@ -73,14 +73,36 @@ mock 请求日志中两轮均携带 **21 个工具**：
 
 补充桥接检查：`GET /screenshot` 在已加载世界中返回 `image/png`，尺寸 `854×480`；`/state`、`/players` 可复查玩家状态。
 
+### 1.7 文件与 CMD 工具 Mock 链路
+
+本地 `tools/mock_fs_cmd_chain_server.py` 监听 `127.0.0.1:25582`，首轮按依赖顺序调用 9 个文件工具和 `run_cmd`，二轮返回纯 assistant 最终回答。请求留痕在 `/tmp/mcbridge-fs-cmd-chain-requests.jsonl`。
+
+- 两轮 AI 请求均携带 **21 个工具**；名称、顺序、描述、`parameters.properties` 与 `required` 完全一致。
+- Agent 闭环共发出 **10 次工具调用**，最终 `DONE`，`lastError` 为空；工具调用 ID 与结果回传的 `tool_call_id` 一一匹配。
+- 文件操作在工作区 `config/mcbridge/agent-workspace` 内执行；链路结束后临时目录已被 `delete_path` 递归删除，工作区恢复为空。
+
+| 工具 | 链路结果 | 现场观察 |
+| --- | --- | --- |
+| `create_dir` | 成功 | 创建 `mock-chain/src`。 |
+| `write_file` | 成功 | 写入 `mock-chain/src/demo.txt`，首行 `original line`。 |
+| `append_file` | 成功 | 追加 `appended line`。 |
+| `edit_file` | 成功 | 将 `original line` 替换为 `edited line`。 |
+| `read_file` | 成功 | 读回 2 行：`edited line`、`appended line`。 |
+| `search_files` | 成功 | 按文件名 `demo.txt` 和内容 `edited line` 命中目标文件。 |
+| `move_path` | 成功 | 从 `mock-chain/src/demo.txt` 移动到 `mock-chain/demo-moved.txt`。 |
+| `list_files` | 成功 | 列出 `demo-moved.txt` 与空目录 `src`。 |
+| `delete_path` | 成功 | 递归删除 `mock-chain`，复查工作区无残留。 |
+| `run_cmd` | 受控失败 | 云端为 Linux，工具按设计拒绝执行 Windows CMD：`CMD execution is only available on Windows; current OS: linux`；错误结果正常回传 Mock，Agent 仍正常结束。 |
+
 ## 2. 未在云端完成的真机项
 
 1. **世界内 HUD**：拖拽、锚点偏移持久化、收起/展开、标题栏命中区域、打开 Screen 后不抢鼠标尚未在已加载世界中目视复测。
 2. **六栏配置完整交互**：长工具列表在 854×480 窗口内底部会裁切；当前尚未实现滚动面板、搜索过滤或分页。图形界面修改后的 TOML 落盘与重启保留也未复测。
-3. **世界内游戏动作边界**：11 个游戏工具已通过 Mock AI 闭环逐一调用；但攻击缺少可命中实体，使用动作发生在空手/草方块上，权限命令未在开启作弊/权限的世界复测，可交互方块/实体的真实使用效果仍需后续补测。
-4. **内嵌网页视图**：MCEF/Chromium 页面渲染、面板宽度、窄屏回退、输入焦点、纹理释放和 WebView 拖拽未完成实测；云端日志中的 GPU、DBus、ALSA、证书报错属于无头/离线环境限制。
-5. **真实 LLM 往返**：本次只使用本地 mock 验证协议闭环；真实模型返回、流式输出、长消息裁剪和多轮循环仍需后续复测。
-6. **专用服务端隔离**：客户端工厂注册已用 `FMLEnvironment.dist == Dist.CLIENT` 做分支保护；专用服务端启动、类隔离和端点行为尚未在本轮完整跑通。
+3. **世界内游戏动作边界**：11 个游戏工具已通过 Mock AI 闭环逐一调用；攻击当时缺少可命中实体，使用动作发生在空手/草方块上，权限命令未在开启作弊/权限的世界复测，可交互方块/实体的真实使用效果仍需后续补测。
+4. **CMD 真机环境**：`run_cmd` 的分发、参数解析和错误回传链路已验证；云端为 Linux，无法执行 Windows `cmd.exe`，真实 Windows 命令、超时、输出截断和黑名单拦截仍需在 Windows 主机复测。
+5. **内嵌网页视图**：MCEF/Chromium 页面渲染、面板宽度、窄屏回退、输入焦点、纹理释放和 WebView 拖拽未完成实测；云端日志中的 GPU、DBus、ALSA、证书报错属于无头/离线环境限制。
+6. **真实 LLM 往返**：本次只使用本地 mock 验证协议闭环；真实模型返回、流式输出、长消息裁剪和多轮循环仍需后续复测。
+7. **专用服务端隔离**：客户端工厂注册已用 `FMLEnvironment.dist == Dist.CLIENT` 做分支保护；专用服务端启动、类隔离和端点行为尚未在本轮完整跑通。
 
 ## 3. 版本规则
 
