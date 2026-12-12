@@ -1,5 +1,6 @@
 package com.qiujunawa.mcbridge;
 
+import com.qiujunawa.mcbridge.agent.AgentRuntime;
 import com.qiujunawa.mcbridge.config.BridgeConfig;
 import com.qiujunawa.mcbridge.http.BridgeServer;
 import com.mojang.logging.LogUtils;
@@ -7,6 +8,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import org.slf4j.Logger;
 
@@ -25,6 +27,11 @@ public final class McBridge {
     public McBridge(IEventBus modEventBus, ModContainer modContainer) {
         modContainer.registerConfig(ModConfig.Type.COMMON, BridgeConfig.SPEC);
         modEventBus.addListener(this::commonSetup);
+        modEventBus.addListener(this::onConfigReloaded);
+    }
+
+    private void onConfigReloaded(ModConfigEvent.Reloading event) {
+        AgentRuntime.get().onToolsConfigChanged();
     }
 
     private void commonSetup(FMLCommonSetupEvent event) {

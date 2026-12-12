@@ -4,8 +4,10 @@ import com.qiujunawa.mcbridge.config.BridgeConfig;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * In-game agent runtime.
@@ -32,6 +34,7 @@ public final class AgentRuntime {
     private volatile Thread worker;
     private volatile boolean aborted;
     private int toolCalls;
+    private Set<String> lastAvailableTools = Set.of();
 
     private AgentRuntime() {
     }
@@ -83,7 +86,19 @@ public final class AgentRuntime {
         conversation.clear();
         toolCalls = 0;
         lastError = "";
+        lastAvailableTools = Set.of();
         state = State.IDLE;
+    }
+
+    public synchronized void onToolsConfigChanged() {
+        Set<String> current = new LinkedHashSet<>();
+        for (AgentTool tool : tools.availableTools()) {
+            current.add(tool.name());
+        }
+        if (!current.equals(lastAvailableTools)) {
+            conversation.add(AgentMessage.system(toolAvailabilityNotice(current)));
+            lastAvailableTools = current;
+        }
     }
 
     public State state() {
@@ -102,6 +117,8 @@ public final class AgentRuntime {
         out.put("lastError", lastError);
         out.put("fsMode", BridgeConfig.CONFIG.fsMode.get().name());
         out.put("cmdMode", BridgeConfig.CONFIG.cmdMode.get().name());
+        out.put("hostAccess", BridgeConfig.CONFIG.hostAccessEnabled.get());
+        out.put("availability", tools.availability());
         return out;
     }
 
@@ -117,6 +134,10 @@ public final class AgentRuntime {
             }
             int maxLoops = BridgeConfig.CONFIG.agentMaxLoops.get();
             int maxToolCalls = BridgeConfig.CONFIG.agentMaxToolCalls.get();
+            lastAvailableTools = new LinkedHashSet<>();
+            for (AgentTool tool : tools.availableTools()) {
+                lastAvailableTools.add(tool.name());
+            }
 
             for (int loop = 0; loop < maxLoops; loop++) {
                 if (aborted) {
@@ -164,6 +185,24 @@ public final class AgentRuntime {
             state = State.ERROR;
             conversation.add(AgentMessage.assistant("Agent error: " + lastError, List.of()));
         }
+    }
+
+    private String toolAvailabilityNotice(Set<String> available) {
+        Map<String, Object> availability = tools.availability();
+        @SuppressWarnings("unchecked")
+        Map<String, List<String>> byGroup = (Map<String, List<String>>) availability.get("availableByGroup");
+        @SuppressWarnings("unchecked")
+        List<String> disabled = (List<String>) availability.get("disabled");
+        List<String> lines = new ArrayList<>();
+        lines.add("Tool availability changed. Current available tools:");
+        for (Map.Entry<String, List<String>> group : byGroup.entrySet()) {
+            lines.add("- " + group.getKey() + ": " + String.join(", ", group.getValue()));
+        }
+        if (disabled != null && !disabled.isEmpty()) {
+            lines.add("Disabled tools: " + String.join(", ", disabled) + ". Do not call them.");
+        }
+        lines.add("Available tool names for this turn: " + String.join(", ", available) + ".");
+        return String.join("\n", lines);
     }
 
     private String systemPrompt() {

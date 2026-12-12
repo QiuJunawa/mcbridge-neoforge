@@ -19,6 +19,11 @@ public interface AgentTool {
         return java.util.List.of();
     }
 
+    /** Visual permission group; tool switches still apply to individual tool names. */
+    default String group() {
+        return "other";
+    }
+
     /** Execute the tool and return a text/JSON-compatible result. */
     String execute(Map<String, Object> args) throws Exception;
 }

@@ -39,6 +39,13 @@ public final class BridgeConfig {
         PANEL
     }
 
+    public enum OverlayAnchor {
+        TOP_LEFT,
+        TOP_RIGHT,
+        BOTTOM_LEFT,
+        BOTTOM_RIGHT
+    }
+
     public final ModConfigSpec.BooleanValue enabled;
     public final ModConfigSpec.EnumValue<BindMode> bindMode;
     public final ModConfigSpec.IntValue port;
@@ -48,6 +55,12 @@ public final class BridgeConfig {
 
     public final ModConfigSpec.BooleanValue agentEnabled;
     public final ModConfigSpec.BooleanValue overlayVisible;
+    public final ModConfigSpec.BooleanValue hostAccessEnabled;
+    public final ModConfigSpec.ConfigValue<List<? extends String>> disabledTools;
+    public final ModConfigSpec.EnumValue<OverlayAnchor> overlayAnchor;
+    public final ModConfigSpec.IntValue overlayOffsetX;
+    public final ModConfigSpec.IntValue overlayOffsetY;
+    public final ModConfigSpec.BooleanValue overlayCollapsed;
     public final ModConfigSpec.ConfigValue<String> workspaceRoot;
     public final ModConfigSpec.EnumValue<AccessMode> fsMode;
     public final ModConfigSpec.EnumValue<CmdPolicyMode> cmdMode;
@@ -95,6 +108,24 @@ public final class BridgeConfig {
         overlayVisible = builder
                 .comment("Show the right-half agent HUD overlay by default.")
                 .define("overlay_visible", true);
+        hostAccessEnabled = builder
+                .comment("Master switch for real-computer access. When enabled, file, CMD, query and game-action tools are available; when disabled, all real-side tools are unavailable.")
+                .define("host_access_enabled", true);
+        disabledTools = builder
+                .comment("Per-tool disabled names. Groups are only visual; each entry controls one tool.")
+                .defineList("disabled_tools", List.of(), value -> value instanceof String);
+        overlayAnchor = builder
+                .comment("HUD overlay anchor corner.")
+                .defineEnum("overlay_anchor", OverlayAnchor.TOP_RIGHT);
+        overlayOffsetX = builder
+                .comment("Horizontal offset in pixels from the HUD anchor.")
+                .defineInRange("overlay_offset_x", 8, 0, 4096);
+        overlayOffsetY = builder
+                .comment("Vertical offset in pixels from the HUD anchor.")
+                .defineInRange("overlay_offset_y", 8, 0, 4096);
+        overlayCollapsed = builder
+                .comment("Collapse the HUD overlay to its title bar.")
+                .define("overlay_collapsed", false);
         workspaceRoot = builder
                 .comment("Agent workspace root, relative to the Minecraft directory unless an absolute path is used.")
                 .define("workspace_root", "config/mcbridge/agent-workspace");
