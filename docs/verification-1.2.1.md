@@ -1,16 +1,16 @@
-# mcbridge 1.2.0 云端实机冒烟验证记录
+# mcbridge 1.2.1 云端实机冒烟验证记录
 
 - 验证日期：2026-12-12
 - 运行环境：Linux 云主机、Xvfb `:99.0`、JDK 21.0.13.1、NeoForge 21.1.176、Minecraft 1.21.1
 - 构建命令：`JAVA_HOME=/home/user/jvm/jdk-21.0.13.1+2 ./gradlew build --console=plain`
-- 版本元数据：`gradle.properties`、`McBridge.MOD_VERSION`、`neoforge.mods.toml`、`/info.version` 均为 `1.2.0`
+- 版本元数据：`gradle.properties`、`McBridge.MOD_VERSION`、生成的 NeoForge 元数据、`/info.version` 均为 `1.2.1`
 
 ## 1. 已验证项
 
 ### 1.1 构建与模组加载
 
 - `./gradlew build` 编译、打包、`checkModVersion` 版本一致性检查全部通过。
-- 客户端开发环境启动后，`/info` 返回 `side=client`、`version=1.2.0`，Mods 列表显示 `MC Bridge 1.2.0`。
+- 客户端开发环境启动后，`/info` 返回 `side=client`、`version=1.2.1`，Mods 列表显示 `MC Bridge 1.2.1`。
 - 配置工厂在客户端环境注册；选中 `MC Bridge` 后，Mods 页 `Config` 按钮处于启用状态，键盘聚焦后可打开自定义六栏配置界面。侧边栏包含：`1 总开关`、`2 真机权限`、`3 CORS / 桥接`、`4 游戏操作`、`5 悬挂位置`、`6 工具开关`、`返回`；第六栏按文件、CMD、查询、动作、其他分组逐项显示工具。
 
 ### 1.2 Mock OpenAI 提供商闭环
@@ -92,19 +92,38 @@ mock 请求日志中两轮均携带 **21 个工具**：
 | `move_path` | 成功 | 从 `mock-chain/src/demo.txt` 移动到 `mock-chain/demo-moved.txt`。 |
 | `list_files` | 成功 | 列出 `demo-moved.txt` 与空目录 `src`。 |
 | `delete_path` | 成功 | 递归删除 `mock-chain`，复查工作区无残留。 |
-| `run_cmd` | 受控失败 | 云端为 Linux，工具按设计拒绝执行 Windows CMD：`CMD execution is only available on Windows; current OS: linux`；错误结果正常回传 Mock，Agent 仍正常结束。 |
+| `run_cmd` | 1.2.1 复测成功 | 旧版曾在 Linux 拒绝 Windows-only 执行；1.2.1 已改为跨终端 shell，结果见 1.8。 |
+
+### 1.8 跨终端命令执行复测
+
+`run_cmd` 移除了 Windows-only 限制，按宿主系统选择终端：
+
+- Windows：`cmd.exe /c <command>`
+- macOS：优先 `/bin/zsh -c`，不可用时回退 `/bin/sh -c`
+- Linux：优先 `/bin/bash -c`，不可用时回退 `/bin/sh -c`
+
+实测记录：
+
+1. `./gradlew build` 与 `checkModVersion` 通过，客户端重启后 `/info.version=1.2.1`。
+2. 直接调用 `POST /agent/tool` 执行 `echo hello-restart`：`exitCode=0`，`shell=/bin/bash`，`os=Linux`，stdout 为 `hello-restart`。
+3. Agent Mock 闭环再次执行 9 个文件工具和 `run_cmd`：`run_cmd` 的 `exitCode=0`，stdout 为 `hello`；会话结束状态 `DONE`，`messageCount=13`，`toolCalls=10`，工作区无残留。
+4. 管道命令 `printf "a\nb\n" | wc -l` 返回 `2`，确认命令由宿主 shell 解释。
+5. 超时命令 `sleep 2` 配 `timeout_sec=1`：约 1.04 秒返回，`timedOut=true`，`exitCode=137`。
+6. `rm -rf /tmp/definitely-not-real` 被终端策略拦截，返回 `Command is blocked by terminal policy: rm -rf`。
+
+AI 请求仍携带 21 个工具；除 `run_cmd` 的描述/参数说明按跨终端语义更新外，其余工具定义未改动。
 
 ## 2. 未在云端完成的真机项
 
 1. **世界内 HUD**：拖拽、锚点偏移持久化、收起/展开、标题栏命中区域、打开 Screen 后不抢鼠标尚未在已加载世界中目视复测。
 2. **六栏配置完整交互**：长工具列表在 854×480 窗口内底部会裁切；当前尚未实现滚动面板、搜索过滤或分页。图形界面修改后的 TOML 落盘与重启保留也未复测。
 3. **世界内游戏动作边界**：11 个游戏工具已通过 Mock AI 闭环逐一调用；攻击当时缺少可命中实体，使用动作发生在空手/草方块上，权限命令未在开启作弊/权限的世界复测，可交互方块/实体的真实使用效果仍需后续补测。
-4. **CMD 真机环境**：`run_cmd` 的分发、参数解析和错误回传链路已验证；云端为 Linux，无法执行 Windows `cmd.exe`，真实 Windows 命令、超时、输出截断和黑名单拦截仍需在 Windows 主机复测。
+4. **跨终端真机环境**：Linux 下 `bash` 命令、管道、超时、退出码和黑名单拦截已验证；真实 Windows `cmd.exe`、macOS `zsh/bash` 的命令语法与输出截断仍需在对应主机复测。
 5. **内嵌网页视图**：MCEF/Chromium 页面渲染、面板宽度、窄屏回退、输入焦点、纹理释放和 WebView 拖拽未完成实测；云端日志中的 GPU、DBus、ALSA、证书报错属于无头/离线环境限制。
 6. **真实 LLM 往返**：本次只使用本地 mock 验证协议闭环；真实模型返回、流式输出、长消息裁剪和多轮循环仍需后续复测。
 7. **专用服务端隔离**：客户端工厂注册已用 `FMLEnvironment.dist == Dist.CLIENT` 做分支保护；专用服务端启动、类隔离和端点行为尚未在本轮完整跑通。
 
 ## 3. 版本规则
 
-- 当前版本：`1.2.0`。
+- 当前版本：`1.2.1`。
 - `build.gradle` 的 `checkModVersion` 任务会校验 `McBridge.MOD_VERSION` 与 `gradle.properties` 的 `mod_version` 一致；后续功能发布需要同时提升这两处版本号。

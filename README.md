@@ -274,9 +274,9 @@ curl -X POST http://127.0.0.1:25580/action \
 
 `list_files`、`read_file`、`write_file`、`append_file`、`edit_file`、`create_dir`、`move_path`、`delete_path`、`search_files`。路径默认相对工作区；`abs:` 前缀可引用主机绝对路径，但仅在 `ABSOLUTE` 模式下允许写入。
 
-### CMD 工具
+### 终端命令工具
 
-`run_cmd` 参数：`command`、`cwd`（可选）、`timeout_sec`（可选）。当前实现只在 Windows 上执行 `cmd.exe /c`；非 Windows 环境返回明确错误。`BLOCKLIST` 拦截格式化、递归删除、关机、账户/防火墙/注册表修改等危险命令；`WHITELIST` 只执行配置前缀；`UNRESTRICTED` 跳过拦截但仍受超时和输出截断约束。
+`run_cmd` 参数：`command`、`cwd`（可选）、`timeout_sec`（可选）。Windows 使用 `cmd.exe /c`；macOS 优先 `/bin/zsh -c`，Linux 优先 `/bin/bash -c`，不可用时回退 `/bin/sh -c`。`BLOCKLIST` 拦截格式化、递归删除、关机、账户/防火墙/注册表修改等危险命令；`WHITELIST` 只执行配置前缀；`UNRESTRICTED` 跳过拦截但仍受超时和输出截断约束。
 
 ### 游戏工具
 

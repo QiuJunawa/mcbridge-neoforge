@@ -7,7 +7,9 @@ import com.qiujunawa.mcbridge.config.BridgeConfig;
 import com.qiujunawa.mcbridge.http.Json;
 import net.minecraft.client.Minecraft;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,12 +20,15 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
-/** CMD command execution tool for the in-game agent. */
+/** Cross-platform terminal command execution tool for the in-game agent. */
 public final class CmdTools {
 
+    private record Shell(String executable, String argument, String label) {
+    }
+
     private static final List<String> BLOCKLIST = List.of(
-            "rm -rf", "del /s", "rmdir /s", "rd /s", "rd /q", "format ",
-            "shutdown ", "diskpart", "reg delete", "net user", "netsh advfirewall",
+            "rm -rf", "rm -r", "sudo rm", "mkfs", "dd if=", "del /s", "rmdir /s", "rd /s", "rd /q",
+            "format ", "shutdown ", "diskpart", "reg delete", "net user", "netsh advfirewall",
             "cipher ", "powershell -enc", "powershell -encodedcommand"
     );
 
@@ -43,13 +48,13 @@ public final class CmdTools {
 
             @Override
             public String description() {
-                return "Run a Windows CMD command and capture stdout/stderr. The default cwd is the agent workspace.";
+                return "Run a terminal command on the host. Windows uses cmd.exe; Linux/macOS uses bash when available, otherwise /bin/sh. The default cwd is the agent workspace.";
             }
 
             @Override
             public Map<String, Object> properties() {
                 Map<String, Object> props = new LinkedHashMap<>();
-                props.put("command", Map.of("type", "string", "description", "CMD command text."));
+                props.put("command", Map.of("type", "string", "description", "Terminal/shell command text."));
                 props.put("cwd", Map.of("type", "string", "description", "Optional working directory."));
                 props.put("timeout_sec", Map.of("type", "integer", "description", "Optional timeout in seconds; default 30, cap 120."));
                 return props;
@@ -62,10 +67,7 @@ public final class CmdTools {
 
             @Override
             public String execute(Map<String, Object> args) throws Exception {
-                String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-                if (!os.contains("win")) {
-                    throw new IllegalStateException("CMD execution is only available on Windows; current OS: " + os);
-                }
+                Shell shell = resolveShell();
 
                 String command = Json.asString(args.get("command"), "").trim();
                 if (command.isEmpty()) {
@@ -77,28 +79,38 @@ public final class CmdTools {
                 int timeout = Math.min(BridgeConfig.CONFIG.cmdTimeoutSec.get(),
                         Math.max(1, Json.asInt(args.get("timeout_sec"), BridgeConfig.CONFIG.cmdTimeoutSec.get())));
 
-                Process process = new ProcessBuilder("cmd.exe", "/c", command)
+                Process process = new ProcessBuilder(shell.executable(), shell.argument(), command)
                         .directory(cwd.toFile())
                         .redirectErrorStream(true)
                         .start();
 
-                byte[] stdout;
+                ByteArrayOutputStream stdoutBuffer = new ByteArrayOutputStream();
+                Thread drain = new Thread(() -> {
+                    try (InputStream in = process.getInputStream()) {
+                        in.transferTo(stdoutBuffer);
+                    } catch (IOException ignored) {
+                    }
+                });
+                drain.setDaemon(true);
+                drain.start();
+
                 byte[] stderr = new byte[0];
                 int exitCode;
                 boolean timedOut = false;
                 try {
-                    stdout = process.getInputStream().readAllBytes();
                     if (!process.waitFor(timeout, TimeUnit.SECONDS)) {
                         timedOut = true;
                         process.destroyForcibly();
                         process.waitFor(2, TimeUnit.SECONDS);
                     }
+                    drain.join(2000);
                     exitCode = process.exitValue();
                 } catch (InterruptedException e) {
                     process.destroyForcibly();
                     Thread.currentThread().interrupt();
-                    throw new IllegalStateException("CMD interrupted", e);
+                    throw new IllegalStateException("Command interrupted", e);
                 }
+                byte[] stdout = stdoutBuffer.toByteArray();
 
                 int maxChars = BridgeConfig.CONFIG.cmdMaxOutputChars.get();
                 String out = truncate(new String(stdout, StandardCharsets.UTF_8), maxChars);
@@ -106,6 +118,8 @@ public final class CmdTools {
 
                 Map<String, Object> result = new LinkedHashMap<>();
                 result.put("command", command);
+                result.put("shell", shell.label());
+                result.put("os", System.getProperty("os.name", ""));
                 result.put("cwd", cwd.toString());
                 result.put("exitCode", exitCode);
                 result.put("timedOut", timedOut);
@@ -114,6 +128,24 @@ public final class CmdTools {
                 return Json.write(result);
             }
         };
+    }
+
+    private static Shell resolveShell() {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (os.contains("win")) {
+            return new Shell("cmd.exe", "/c", "cmd.exe");
+        }
+        if (os.contains("mac")) {
+            Path zsh = Path.of("/bin/zsh");
+            if (Files.isExecutable(zsh)) {
+                return new Shell("/bin/zsh", "-c", "/bin/zsh");
+            }
+        }
+        Path bash = Path.of("/bin/bash");
+        if (Files.isExecutable(bash)) {
+            return new Shell("/bin/bash", "-c", "/bin/bash");
+        }
+        return new Shell("/bin/sh", "-c", "/bin/sh");
     }
 
     private static void validate(String command) {
@@ -127,7 +159,7 @@ public final class CmdTools {
             for (String segment : segments) {
                 for (String blocked : BLOCKLIST) {
                     if (segment.contains(blocked)) {
-                        throw new IllegalArgumentException("Command is blocked by CMD policy: " + blocked.trim());
+                        throw new IllegalArgumentException("Command is blocked by terminal policy: " + blocked.trim());
                     }
                 }
             }
@@ -141,11 +173,11 @@ public final class CmdTools {
             }
         }
         if (allowed.isEmpty()) {
-            throw new IllegalArgumentException("CMD whitelist mode has no allowed commands configured.");
+            throw new IllegalArgumentException("Terminal whitelist mode has no allowed commands configured.");
         }
         boolean permitted = segments.stream().anyMatch(segment -> allowed.stream().anyMatch(segment::startsWith));
         if (!permitted) {
-            throw new IllegalArgumentException("Command is not in the CMD whitelist.");
+            throw new IllegalArgumentException("Command is not in the terminal whitelist.");
         }
     }
 
