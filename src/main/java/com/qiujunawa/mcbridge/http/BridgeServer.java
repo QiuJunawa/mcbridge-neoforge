@@ -64,6 +64,7 @@ public final class BridgeServer {
             server.stop(0);
             server = null;
         }
+        BridgePairing.clearAll();
     }
 
     private static void handle(HttpExchange exchange) throws IOException {
@@ -74,13 +75,18 @@ public final class BridgeServer {
                 sendEmpty(exchange, 204);
                 return;
             }
+            String path = exchange.getRequestURI().getPath();
+            if ("/auth/start".equals(path) || "/auth/verify".equals(path)) {
+                handlePairing(exchange, path);
+                return;
+            }
+
             Principal principal = authenticate(exchange);
             if (principal == null) {
                 sendError(exchange, 401, "Unauthorized: missing or invalid bearer token.");
                 return;
             }
 
-            String path = exchange.getRequestURI().getPath();
             BridgeApi api = API.get();
             switch (path) {
                 case "/health" -> sendJson(exchange, 200, Map.of("ok", true, "status", "up"));
@@ -96,6 +102,8 @@ public final class BridgeServer {
                 case "/agent/environment" -> handleEnvironment(exchange, api);
                 case "/agent/tool" -> handleAgentTool(exchange, principal);
                 case "/ai/credential" -> handleCredential(exchange);
+                case "/auth/pending" -> sendJson(exchange, 200, Map.of("pending", BridgePairing.pendingSummaries()));
+                case "/auth/sessions" -> sendJson(exchange, 200, Map.of("sessions", BridgePairing.sessionSummaries()));
                 default -> sendError(exchange, 404, "Unknown bridge endpoint: " + path);
             }
         } catch (Exception e) {
@@ -210,6 +218,38 @@ public final class BridgeServer {
         } catch (IllegalArgumentException e) {
             sendError(exchange, 400, e.getMessage());
         }
+    }
+
+    private static void handlePairing(HttpExchange exchange, String path) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use POST for " + path + ".");
+            return;
+        }
+        Map<String, Object> request;
+        try {
+            request = readJsonBody(exchange);
+        } catch (IllegalArgumentException e) {
+            sendError(exchange, 400, e.getMessage());
+            return;
+        }
+        try {
+            if ("/auth/start".equals(path)) {
+                sendJson(exchange, 200, BridgePairing.start(request));
+                return;
+            }
+            sendJson(exchange, 200, BridgePairing.verify(request));
+        } catch (IllegalArgumentException e) {
+            sendError(exchange, 400, e.getMessage());
+        }
+    }
+
+    private static Map<String, Object> readJsonBody(HttpExchange exchange) throws IOException {
+        int maxBody = BridgeConfig.CONFIG.maxBodyKb.get() * 1024;
+        byte[] body = exchange.getRequestBody().readNBytes(maxBody + 1);
+        if (body.length > maxBody) {
+            throw new IllegalArgumentException("Request body exceeds configured max_body_kb.");
+        }
+        return Json.asObject(Json.parse(new String(body, StandardCharsets.UTF_8)));
     }
 
     private static void handleCredential(HttpExchange exchange) throws IOException {
@@ -337,7 +377,11 @@ public final class BridgeServer {
         String presented = auth != null && auth.startsWith("Bearer ")
                 ? auth.substring("Bearer ".length())
                 : null;
-        return BridgePluginRegistry.authenticate(presented, loopback);
+        Principal principal = BridgePluginRegistry.authenticate(presented, loopback);
+        if (principal == null) {
+            principal = BridgePairing.authenticate(presented);
+        }
+        return principal;
     }
 
     private static void applyCors(HttpExchange exchange) {

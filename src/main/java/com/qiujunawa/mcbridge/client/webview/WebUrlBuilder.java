@@ -2,6 +2,7 @@ package com.qiujunawa.mcbridge.client.webview;
 
 import com.qiujunawa.mcbridge.McBridge;
 import com.qiujunawa.mcbridge.config.BridgeConfig;
+import com.qiujunawa.mcbridge.http.BridgePairing;
 import com.qiujunawa.mcbridge.config.BridgeConfig.WebViewLayout;
 
 import java.net.URI;
@@ -34,6 +35,11 @@ public final class WebUrlBuilder {
         query.put("mod_version", McBridge.MOD_VERSION);
         query.put("layout", layout.name().toLowerCase());
         query.put("session", session);
+        query.put("bridge", config.bindMode.get().host() + ":" + config.port.get());
+        var pending = BridgePairing.pendingSummaries();
+        if (!pending.isEmpty()) {
+            query.put("pair", String.valueOf(pending.get(0).get("pairId")));
+        }
 
         String joined = joinQuery(query);
         try {

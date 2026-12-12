@@ -43,14 +43,29 @@ public final class McBridgeConfigScreen extends Screen {
         }
     }
 
+    private sealed interface ToolRow permits ToolRow.Header, ToolRow.Tool {
+        record Header(String group, String label) implements ToolRow {
+        }
+
+        record Tool(AgentTool tool) implements ToolRow {
+        }
+    }
+
     private static final int SIDE_X = 16;
     private static final int SIDE_WIDTH = 150;
     private static final int CONTENT_X = 186;
     private static final int ROW_HEIGHT = 20;
     private static final int ROW_GAP = 4;
 
+    private static final int TOOL_TOP = 48;
+    private static final int TOOL_BOTTOM_PAD = 42;
+    private static final int ROW_HEADER_HEIGHT = 16;
+
     private final Screen previous;
     private Category category = Category.BRIDGE;
+    private List<ToolRow> toolRows = List.of();
+    private int toolContentHeight;
+    private int toolScroll;
 
     public McBridgeConfigScreen(Screen previous) {
         super(Component.literal("MC Bridge 配置"));
@@ -74,6 +89,7 @@ public final class McBridgeConfigScreen extends Screen {
         for (Category entry : Category.values()) {
             Button button = Button.builder(Component.literal(entry.label()), b -> {
                 category = entry;
+                toolScroll = 0;
                 rebuild();
             }).bounds(SIDE_X, y, SIDE_WIDTH, ROW_HEIGHT).build();
             addRenderableWidget(button);
@@ -139,23 +155,113 @@ public final class McBridgeConfigScreen extends Screen {
             byGroup.computeIfAbsent(AgentToolRegistry.groupOf(tool), key -> new ArrayList<>()).add(tool);
         }
 
-        int y = 48;
+        List<ToolRow> rows = new ArrayList<>();
+        int height = 0;
         for (String group : groupOrder) {
             List<AgentTool> tools = byGroup.get(group);
             if (tools.isEmpty()) {
                 continue;
             }
-            y += 16;
+            rows.add(new ToolRow.Header(group, groupLabel(group)));
+            height += ROW_HEADER_HEIGHT + ROW_GAP;
             for (AgentTool tool : tools) {
-                boolean enabled = registry.isEnabled(tool);
-                String label = (enabled ? "[可用] " : "[禁用] ") + tool.name() + " · " + AgentToolRegistry.groupOf(tool);
-                Button button = Button.builder(Component.literal(label), b -> toggleTool(tool.name()))
-                        .bounds(CONTENT_X, y, contentWidth, ROW_HEIGHT).build();
-                addRenderableWidget(button);
-                y += ROW_HEIGHT + ROW_GAP;
+                rows.add(new ToolRow.Tool(tool));
+                height += ROW_HEIGHT + ROW_GAP;
             }
-            y += ROW_GAP;
+            height += ROW_GAP;
         }
+        toolRows = List.copyOf(rows);
+        toolContentHeight = height;
+    }
+
+    private static String groupLabel(String group) {
+        return switch (group) {
+            case "file" -> "文件";
+            case "cmd" -> "终端";
+            case "game_query" -> "游戏查询";
+            case "game_action" -> "游戏动作";
+            default -> "其他";
+        };
+    }
+
+    private void renderToolRows(GuiGraphics graphics, int mouseX, int mouseY, int contentWidth) {
+        int top = TOOL_TOP;
+        int bottom = height - TOOL_BOTTOM_PAD;
+        int viewport = Math.max(10, bottom - top);
+        int maxScroll = Math.max(0, toolContentHeight - viewport);
+        toolScroll = clamp(toolScroll, 0, maxScroll);
+
+        int y = top - toolScroll;
+        graphics.enableScissor(CONTENT_X - 10, top, width - 16, bottom);
+        for (ToolRow row : toolRows) {
+            int rowHeight = rowHeight(row);
+            if (y + rowHeight >= top && y <= bottom) {
+                if (row instanceof ToolRow.Header header) {
+                    graphics.drawString(font, Component.literal(header.label() + " · " + header.group()),
+                            CONTENT_X, y + 4, 0xFF9FB4C4, false);
+                } else if (row instanceof ToolRow.Tool toolRow) {
+                    AgentTool tool = toolRow.tool();
+                    boolean enabled = AgentRuntime.get().tools().isEnabled(tool);
+                    boolean hover = mouseX >= CONTENT_X && mouseX <= CONTENT_X + contentWidth
+                            && mouseY >= y && mouseY <= y + ROW_HEIGHT;
+                    graphics.fill(CONTENT_X, y, CONTENT_X + contentWidth, y + ROW_HEIGHT,
+                            hover ? 0xFF263143 : 0xFF1A2029);
+                    String label = (enabled ? "[可用] " : "[禁用] ") + tool.name();
+                    graphics.drawString(font, Component.literal(label), CONTENT_X + 4, y + 6,
+                            enabled ? 0xFFE8F0E8 : 0xFF8B95A5, false);
+                }
+            }
+            y += rowHeight;
+        }
+        graphics.disableScissor();
+
+        if (maxScroll > 0) {
+            int barX = width - 12;
+            int thumbHeight = Math.max(20, viewport * viewport / toolContentHeight);
+            int thumbY = top + (int) ((double) toolScroll / maxScroll * (viewport - thumbHeight));
+            graphics.fill(barX, top, barX + 4, bottom, 0x3311151A);
+            graphics.fill(barX, thumbY, barX + 4, thumbY + thumbHeight, 0xFF5B9BD5);
+        }
+    }
+
+    private boolean clickToolRow(double mouseY) {
+        int top = TOOL_TOP;
+        int y = top - toolScroll;
+        for (ToolRow row : toolRows) {
+            int rowHeight = rowHeight(row);
+            if (row instanceof ToolRow.Tool toolRow && mouseY >= y && mouseY <= y + rowHeight) {
+                toggleTool(toolRow.tool().name());
+                return true;
+            }
+            y += rowHeight;
+        }
+        return false;
+    }
+
+    private static int rowHeight(ToolRow row) {
+        return row instanceof ToolRow.Header ? ROW_HEADER_HEIGHT + ROW_GAP : ROW_HEIGHT + ROW_GAP;
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (category == Category.TOOLS && mouseX >= CONTENT_X && clickToolRow(mouseY)) {
+            return true;
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (category == Category.TOOLS) {
+            toolScroll = clamp(toolScroll - (int) Math.round(scrollY * 24), 0,
+                    Math.max(0, toolContentHeight - Math.max(10, height - TOOL_BOTTOM_PAD - TOOL_TOP)));
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private void toggleTool(String toolName) {
@@ -207,6 +313,10 @@ public final class McBridgeConfigScreen extends Screen {
         graphics.fill(CONTENT_X - 10, 16, width - 16, height - 16, 0x8011151A);
         graphics.drawString(font, title, CONTENT_X, 24, 0xFFE8F0E8, false);
         renderInfoLines(graphics);
+        if (category == Category.TOOLS) {
+            int contentWidth = Math.max(120, width - CONTENT_X - 16);
+            renderToolRows(graphics, mouseX, mouseY, contentWidth);
+        }
     }
 
     private void renderInfoLines(GuiGraphics graphics) {

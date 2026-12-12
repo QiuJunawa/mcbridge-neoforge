@@ -8,6 +8,7 @@ import com.qiujunawa.mcbridge.agent.policy.CmdPolicyMode;
 import com.qiujunawa.mcbridge.client.webview.WebViewManager;
 import com.qiujunawa.mcbridge.config.BridgeConfig;
 import com.qiujunawa.mcbridge.config.BridgeConfig.WebViewLayout;
+import com.qiujunawa.mcbridge.http.BridgePairing;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -16,6 +17,9 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+
+import java.util.List;
+import java.util.Map;
 
 /** Client-side /ai command for the in-game agent. */
 @EventBusSubscriber(modid = "mcbridge", value = Dist.CLIENT, bus = EventBusSubscriber.Bus.GAME)
@@ -39,6 +43,15 @@ public final class AgentCommands {
                 .then(Commands.literal("status").executes(ctx -> status(ctx.getSource())))
                 .then(Commands.literal("clear").executes(ctx -> clear(ctx.getSource())))
                 .then(Commands.literal("toggle").executes(ctx -> toggle(ctx.getSource())))
+                .then(Commands.literal("pair")
+                        .executes(ctx -> pairStart(ctx.getSource()))
+                        .then(Commands.literal("list").executes(ctx -> pairList(ctx.getSource())))
+                        .then(Commands.literal("approve")
+                                .then(Commands.argument("pairId", StringArgumentType.word())
+                                        .executes(ctx -> pairApprove(ctx.getSource(), StringArgumentType.getString(ctx, "pairId")))))
+                        .then(Commands.literal("reject")
+                                .then(Commands.argument("pairId", StringArgumentType.word())
+                                        .executes(ctx -> pairReject(ctx.getSource(), StringArgumentType.getString(ctx, "pairId"))))))
                 .then(Commands.literal("web")
                         .then(Commands.literal("open").executes(ctx -> webOpen(ctx.getSource())))
                         .then(Commands.literal("close").executes(ctx -> webClose(ctx.getSource())))
@@ -145,6 +158,53 @@ public final class AgentCommands {
         CmdPolicyMode parsed = CmdPolicyMode.parse(mode, current);
         BridgeConfig.CONFIG.cmdMode.set(parsed);
         feedback(source, "CMD policy: " + parsed.name());
+        return 1;
+    }
+
+    private static int pairStart(CommandSourceStack source) {
+        var started = BridgePairing.start(Map.of(
+                "id", "aoh-mcbridge",
+                "name", "AOH mcbridge",
+                "capabilities", List.of(
+                        "host_fs", "host_cmd", "state", "players", "nearby_entities", "block_at",
+                        "chat", "command", "look", "jump", "attack", "use", "hotbar_slot"
+                )
+        ));
+        feedback(source, "Pairing opened: pairId=" + started.get("pairId")
+                + " expires=" + started.get("expiresAt"));
+        WebViewManager.get().open();
+        return 1;
+    }
+
+    private static int pairList(CommandSourceStack source) {
+        var pending = BridgePairing.pendingSummaries();
+        if (pending.isEmpty()) {
+            feedback(source, "No pending pairing requests.");
+            return 1;
+        }
+        for (var pair : pending) {
+            feedback(source, "pair=" + pair.get("pairId")
+                    + " plugin=" + pair.get("pluginName")
+                    + " approved=" + pair.get("approved")
+                    + " expires=" + pair.get("expiresAt"));
+        }
+        return 1;
+    }
+
+    private static int pairApprove(CommandSourceStack source, String pairId) {
+        try {
+            String code = BridgePairing.approve(pairId);
+            feedback(source, "Pairing approved. Verification code: " + code);
+            return 1;
+        } catch (IllegalArgumentException e) {
+            feedback(source, e.getMessage());
+            return 0;
+        }
+    }
+
+    private static int pairReject(CommandSourceStack source, String pairId) {
+        BridgePairing.reject(pairId);
+        feedback(source, "Pairing request rejected.");
         return 1;
     }
 

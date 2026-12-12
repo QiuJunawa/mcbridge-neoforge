@@ -120,6 +120,32 @@ curl http://127.0.0.1:25580/plugins
 
 Agent 未运行且消息非空时返回 `{ "ok": true, "started": true }`；重复提交、消息空白或 Agent 已运行时返回 `409`。
 
+### 配对鉴权
+
+配对流程在内存中完成：待配对请求 10 分钟过期，会话 Token 存活到游戏进程退出；游戏重启后旧 Token 立即失效。完整配对码和会话 Token 不写入 URL、日志或对话存档。
+
+`POST /auth/start` 发起配对或刷新已有配对请求。请求体：
+
+```json
+{
+  "id": "aoh-mcbridge",
+  "name": "AOH mcbridge",
+  "capabilities": ["host_fs", "host_cmd", "state"]
+}
+```
+
+响应返回 `pairId`、`nonce`、申请能力和过期时间；不返回审批码。
+
+`POST /auth/verify` 用游戏内审批得到的 6 位配对码换取会话 Token。请求体：
+
+```json
+{ "pairId": "由 /auth/start 返回", "nonce": "由 /auth/start 返回", "code": "游戏内显示的配对码" }
+```
+
+成功后返回会话 Token、插件 ID、名称和能力清单。后续请求把会话 Token 放入 `Authorization: Bearer <token>`。
+
+`GET /auth/pending` 与 `GET /auth/sessions` 返回脱敏后的待配对请求和会话摘要，不回显 Token 原文。
+
 ### `POST /ai/credential`
 
 把 AOH 当前激活的 LLM 预设推送到模组，供游戏内 `/ai` Agent 使用。请求体：
@@ -265,6 +291,10 @@ curl -X POST http://127.0.0.1:25580/action \
 | `/ai web open\|close\|toggle` | 打开、关闭或切换 WebView。 |
 | `/ai web full\|panel` | 本次切换全屏或右侧分栏布局。 |
 | `/ai web refresh` | 重新加载当前网页。 |
+| `/ai pair` | 创建待配对请求并打开内嵌网页；审批后再在网页侧输入配对码。 |
+| `/ai pair list` | 查看待配对请求、审批状态和过期时间。 |
+| `/ai pair approve <pairId>` | 批准请求并在聊天中显示 6 位配对码。 |
+| `/ai pair reject <pairId>` | 拒绝并作废请求。 |
 | `/ai fs-mode workspace\|read-outside\|absolute` | 切换文件访问模式。 |
 | `/ai cmd-mode blocklist\|whitelist\|unrestricted` | 切换 CMD 策略模式。 |
 
