@@ -31,6 +31,12 @@ public final class GameTools {
         registry.register(tool("game_jump", "Make the local player jump.", "jump", Map.of(), List.of()));
         registry.register(tool("game_attack", "Attack the crosshair entity or nearest entity within radius.", "attack",
                 Map.of("radius", Map.of("type", "number", "description", "Search radius in blocks.")), List.of()));
+        registry.register(tool("game_break_block", "Mine the crosshair block or the block at coordinates; call again while it is still destroying.", "break_block",
+                Map.of(
+                        "x", Map.of("type", "integer", "description", "Block X; optional when looking at a block."),
+                        "y", Map.of("type", "integer", "description", "Block Y; optional when looking at a block."),
+                        "z", Map.of("type", "integer", "description", "Block Z; optional when looking at a block.")),
+                List.of()));
         registry.register(tool("game_use", "Use the held item or target block/entity.", "use", Map.of(), List.of()));
         registry.register(tool("game_hotbar_slot", "Select a hotbar slot between 0 and 8.", "hotbar_slot",
                 Map.of("slot", Map.of("type", "integer", "description", "Hotbar slot 0-8.")), List.of("slot")));

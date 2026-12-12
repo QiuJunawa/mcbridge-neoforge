@@ -30,6 +30,7 @@ ROUND_CALLS = [
         ("game_chat", {"message": "mcbridge mock chain"}),
         ("game_command", {"command": "help"}),
         ("game_attack", {"radius": 8}),
+        ("game_break_block", {}),
     ],
 ]
 

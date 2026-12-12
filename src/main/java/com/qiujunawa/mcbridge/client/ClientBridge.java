@@ -11,6 +11,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -86,6 +87,7 @@ public final class ClientBridge implements BridgeApi {
             case "look" -> doLook(args);
             case "jump" -> doJump();
             case "attack" -> doAttack(args);
+            case "break_block" -> doBreakBlock(args);
             case "use" -> doUse(args);
             case "hotbar_slot" -> doHotbarSlot(args);
             case "nearby_entities" -> readNearbyEntities(Json.asDouble(args.get("radius"), 16.0));
@@ -329,6 +331,71 @@ public final class ClientBridge implements BridgeApi {
         }
         gameMode.attack(player, target);
         return Map.of("attacked", true, "target", target.getName().getString());
+    }
+
+    private Map<String, Object> doBreakBlock(Map<String, Object> args) {
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = requirePlayer();
+        MultiPlayerGameMode gameMode = mc.gameMode;
+        if (gameMode == null || mc.level == null) {
+            throw new IllegalStateException("Client game mode or level is unavailable.");
+        }
+
+        BlockPos pos;
+        Direction direction;
+        if (args.containsKey("x") && args.containsKey("y") && args.containsKey("z")) {
+            pos = new BlockPos(
+                    Json.asInt(args.get("x"), 0),
+                    Json.asInt(args.get("y"), 0),
+                    Json.asInt(args.get("z"), 0)
+            );
+            direction = Direction.UP;
+        } else if (mc.hitResult instanceof BlockHitResult blockHit) {
+            pos = blockHit.getBlockPos();
+            direction = blockHit.getDirection();
+        } else {
+            throw new IllegalArgumentException("Look at a block or provide x/y/z.");
+        }
+
+        double reachSquared = 5.0 * 5.0;
+        double centerX = pos.getX() + 0.5;
+        double centerY = pos.getY() + 0.5;
+        double centerZ = pos.getZ() + 0.5;
+        if (player.distanceToSqr(centerX, centerY, centerZ) > reachSquared) {
+            throw new IllegalArgumentException("Target block is outside reach distance.");
+        }
+
+        BlockState state = mc.level.getBlockState(pos);
+        if (state.isAir()) {
+            return Map.of(
+                    "broken", false,
+                    "destroying", false,
+                    "retry", false,
+                    "reason", "target block is air",
+                    "x", pos.getX(),
+                    "y", pos.getY(),
+                    "z", pos.getZ()
+            );
+        }
+
+        boolean started = gameMode.startDestroyBlock(pos, direction);
+        boolean continued = gameMode.continueDestroyBlock(pos, direction);
+        boolean broken = mc.level.getBlockState(pos).isAir();
+        boolean destroying = gameMode.isDestroying() && !broken;
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("broken", broken);
+        out.put("destroying", destroying);
+        out.put("retry", !broken);
+        out.put("started", started);
+        out.put("continued", continued);
+        out.put("stage", gameMode.getDestroyStage());
+        out.put("x", pos.getX());
+        out.put("y", pos.getY());
+        out.put("z", pos.getZ());
+        out.put("direction", direction.name());
+        out.put("block", state.toString());
+        return out;
     }
 
     private Map<String, Object> doUse(Map<String, Object> args) {

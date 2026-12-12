@@ -234,6 +234,7 @@ Agent 未运行且消息非空时返回 `{ "ok": true, "started": true }`；重�
 | `look` | `yaw`、`pitch` | 设置玩家视角。 |
 | `jump` | 无 | 触发一次跳跃。 |
 | `attack` | `radius`（可选） | 攻击准星目标；未命中时按距离寻找最近实体。 |
+| `break_block` | `x`、`y`、`z`（可选） | 挖掘准星方块或指定坐标方块；未挖完时结果会标记 `retry=true`，可再次调用继续挖掘。 |
 | `use` | 无 | 使用主手物品，或交互准星指向的方块/实体。 |
 | `hotbar_slot` | `slot`（0–8） | 切换快捷栏槽位。 |
 | `nearby_entities` | `radius` | 查询附近实体及生命值。 |
@@ -310,7 +311,7 @@ curl -X POST http://127.0.0.1:25580/action \
 
 ### 游戏工具
 
-`game_state`、`game_players`、`game_chat`、`game_command`、`game_look`、`game_jump`、`game_attack`、`game_use`、`game_hotbar_slot`、`game_nearby_entities`、`game_block_at`。所有游戏动作都调度回客户端线程执行。
+`game_state`、`game_players`、`game_chat`、`game_command`、`game_look`、`game_jump`、`game_attack`、`game_break_block`、`game_use`、`game_hotbar_slot`、`game_nearby_entities`、`game_block_at`。所有游戏动作都调度回客户端线程执行。
 
 ### 边界
 

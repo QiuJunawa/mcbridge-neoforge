@@ -167,7 +167,7 @@ public final class AgentCommands {
                 "name", "AOH mcbridge",
                 "capabilities", List.of(
                         "host_fs", "host_cmd", "state", "players", "nearby_entities", "block_at",
-                        "chat", "command", "look", "jump", "attack", "use", "hotbar_slot"
+                        "chat", "command", "look", "jump", "attack", "break_block", "use", "hotbar_slot"
                 )
         ));
         feedback(source, "Pairing opened: pairId=" + started.get("pairId")

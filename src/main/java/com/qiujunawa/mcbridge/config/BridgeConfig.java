@@ -202,7 +202,7 @@ public final class BridgeConfig {
     public static List<String> toolList() {
         return List.of(
                 "health", "info", "state", "players", "screenshot",
-                "chat", "command", "look", "jump", "attack", "use", "hotbar_slot",
+                "chat", "command", "look", "jump", "attack", "break_block", "use", "hotbar_slot",
                 "nearby_entities", "block_at"
         );
     }
