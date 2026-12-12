@@ -2,6 +2,13 @@ package com.qiujunawa.mcbridge.client.webview;
 
 import com.cinemamod.mcef.MCEF;
 import com.cinemamod.mcef.MCEFBrowser;
+import com.cinemamod.mcef.MCEFClient;
+import org.cef.CefSettings;
+import org.cef.browser.CefBrowser;
+import org.cef.browser.CefFrame;
+import org.cef.handler.CefDisplayHandlerAdapter;
+import org.cef.handler.CefLoadHandler;
+import org.cef.handler.CefLoadHandlerAdapter;
 import com.qiujunawa.mcbridge.client.AgentKeyBindings;
 import com.qiujunawa.mcbridge.config.BridgeConfig;
 import com.qiujunawa.mcbridge.config.BridgeConfig.WebViewLayout;
@@ -29,6 +36,12 @@ public final class WebViewScreen extends Screen {
     private final String session;
     private WebViewLayout layout;
     private MCEFBrowser browser;
+    private volatile LoadState loadState = LoadState.INIT;
+    private volatile String loadMessage = "";
+
+    private enum LoadState {
+        INIT, LOADING, LOADED, ERROR
+    }
 
     private int boundsX;
     private int boundsY;
@@ -65,10 +78,13 @@ public final class WebViewScreen extends Screen {
             try {
                 String url = WebUrlBuilder.build(BridgeConfig.CONFIG, session, layout);
                 browser = MCEF.createBrowser(url, BridgeConfig.CONFIG.webviewTransparent.get());
+                attachLoadHandlers(browser);
                 LOGGER.info("MCEF browser created successfully.");
             } catch (RuntimeException e) {
                 LOGGER.error("MCEF browser creation threw an exception.", e);
                 browser = null;
+                loadState = LoadState.ERROR;
+                loadMessage = "浏览器创建异常：" + e.getClass().getSimpleName();
             }
         }
         resizeBrowser();
@@ -101,7 +117,46 @@ public final class WebViewScreen extends Screen {
             browser.close();
             browser = null;
         }
+        loadState = LoadState.INIT;
+        loadMessage = "";
         manager.onScreenClosed(this);
+    }
+
+    private void attachLoadHandlers(MCEFBrowser target) {
+        MCEFClient client = MCEF.getClient();
+        if (client == null || target == null) {
+            return;
+        }
+        client.addLoadHandler(new CefLoadHandlerAdapter() {
+            @Override
+            public void onLoadingStateChange(CefBrowser b, boolean loading, boolean canGoBack, boolean canGoForward) {
+                if (b != target) return;
+                loadState = loading ? LoadState.LOADING : LoadState.LOADED;
+            }
+
+            @Override
+            public void onLoadEnd(CefBrowser b, CefFrame frame, int httpStatusCode) {
+                if (b == target) loadState = LoadState.LOADED;
+            }
+
+            @Override
+            public void onLoadError(CefBrowser b, CefFrame frame, CefLoadHandler.ErrorCode code, String message, String url) {
+                if (b != target) return;
+                loadState = LoadState.ERROR;
+                loadMessage = message == null || message.isBlank() ? "页面加载失败" : message;
+                LOGGER.error("MCEF page load failed: code={}, message={}", code, message);
+            }
+        });
+        client.addDisplayHandler(new CefDisplayHandlerAdapter() {
+            @Override
+            public boolean onConsoleMessage(CefBrowser b, CefSettings.LogSeverity severity, String message, String source, int line) {
+                if (b == target && (severity == CefSettings.LogSeverity.LOGSEVERITY_ERROR
+                        || severity == CefSettings.LogSeverity.LOGSEVERITY_WARNING)) {
+                    LOGGER.warn("MCEF console [{}:{}] {}", source, line, message);
+                }
+                return false;
+            }
+        });
     }
 
     @Override
@@ -144,6 +199,8 @@ public final class WebViewScreen extends Screen {
 
         RenderSystem.setShaderTexture(0, 0);
         RenderSystem.enableDepthTest();
+
+        drawStatus(graphics);
 
         graphics.fill(closeHandleX, closeHandleY, closeHandleX + CLOSE_HANDLE_SIZE,
                 closeHandleY + CLOSE_HANDLE_SIZE, 0xCC222831);
@@ -255,6 +312,29 @@ public final class WebViewScreen extends Screen {
         if (browser != null) {
             browser.resize(boundsWidth, boundsHeight);
         }
+    }
+
+    private void drawStatus(GuiGraphics graphics) {
+        String text;
+        int color;
+        switch (loadState) {
+            case INIT:
+                text = "正在初始化浏览器…";
+                color = 0xFFD9DEE8;
+                break;
+            case LOADING:
+                text = "正在加载本地页面…";
+                color = 0xFFBFD7FF;
+                break;
+            case ERROR:
+                text = "页面加载失败：" + loadMessage;
+                color = 0xFFFF9B9B;
+                break;
+            case LOADED:
+            default:
+                return;
+        }
+        graphics.drawString(font(), text, boundsX + 8, boundsY + 8, color, false);
     }
 
     private Minecraft runtime() {
