@@ -4,7 +4,6 @@ import com.qiujunawa.mcbridge.McBridge;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
-import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 
 /** Client-only entry point for mcbridge screen factories. */
@@ -12,6 +11,6 @@ import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 public final class McBridgeClient {
 
     public McBridgeClient(ModContainer modContainer) {
-        modContainer.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
+        modContainer.registerExtensionPoint(IConfigScreenFactory.class, (container, previous) -> new McBridgeConfigScreen(previous));
     }
 }

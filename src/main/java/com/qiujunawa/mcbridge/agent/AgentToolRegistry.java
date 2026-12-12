@@ -21,6 +21,10 @@ public final class AgentToolRegistry {
         }
     }
 
+    public List<AgentTool> allTools() {
+        return List.copyOf(tools);
+    }
+
     public List<AgentTool> availableTools() {
         List<AgentTool> out = new ArrayList<>();
         for (AgentTool tool : tools) {
@@ -35,14 +39,17 @@ public final class AgentToolRegistry {
         if (!BridgeConfig.CONFIG.hostAccessEnabled.get()) {
             return false;
         }
+        if ("game_action".equals(groupOf(tool)) && !BridgeConfig.CONFIG.gameActionEnabled.get()) {
+            return false;
+        }
         List<? extends String> disabled = BridgeConfig.CONFIG.disabledTools.get();
         return disabled == null || !disabled.contains(tool.name());
     }
 
     public List<Map<String, Object>> specs() {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (AgentTool tool : availableTools()) {
-            out.add(spec(tool));
+        for (AgentTool tool : tools) {
+            out.add(spec(tool, isEnabled(tool)));
         }
         return out;
     }
@@ -64,21 +71,18 @@ public final class AgentToolRegistry {
     }
 
     public String execute(String name, String arguments) throws Exception {
-        AgentTool tool = availableTools().stream()
+        AgentTool tool = tools.stream()
                 .filter(candidate -> candidate.name().equals(name))
                 .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException(isRegistered(name)
-                        ? "Tool is disabled by current permission settings: " + name
-                        : "Unknown tool: " + name));
+                .orElseThrow(() -> new IllegalArgumentException("Unknown tool: " + name));
+        if (!isEnabled(tool)) {
+            throw new IllegalArgumentException("Tool is disabled by current permission settings: " + name);
+        }
         Map<String, Object> args = parseArgs(arguments);
         return tool.execute(args);
     }
 
-    private boolean isRegistered(String name) {
-        return tools.stream().anyMatch(tool -> tool.name().equals(name));
-    }
-
-    private static String groupOf(AgentTool tool) {
+    public static String groupOf(AgentTool tool) {
         String configured = tool.group();
         if (!"other".equals(configured)) {
             return configured;
@@ -96,14 +100,18 @@ public final class AgentToolRegistry {
         return "file";
     }
 
-    private Map<String, Object> spec(AgentTool tool) {
+    private Map<String, Object> spec(AgentTool tool, boolean enabled) {
         Map<String, Object> parameters = new LinkedHashMap<>();
         parameters.put("type", "object");
         parameters.put("properties", tool.properties());
         parameters.put("required", tool.required());
         Map<String, Object> function = new LinkedHashMap<>();
         function.put("name", tool.name());
-        function.put("description", tool.description());
+        String description = tool.description();
+        if (!enabled) {
+            description = description + "\n[DISABLED] 当前配置禁止调用此工具；工具定义仍保留在请求列表中，但不要发起该工具调用。";
+        }
+        function.put("description", description);
         function.put("parameters", parameters);
         Map<String, Object> spec = new LinkedHashMap<>();
         spec.put("type", "function");

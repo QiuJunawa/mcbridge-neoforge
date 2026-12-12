@@ -56,6 +56,7 @@ public final class BridgeConfig {
     public final ModConfigSpec.BooleanValue agentEnabled;
     public final ModConfigSpec.BooleanValue overlayVisible;
     public final ModConfigSpec.BooleanValue hostAccessEnabled;
+    public final ModConfigSpec.BooleanValue gameActionEnabled;
     public final ModConfigSpec.ConfigValue<List<? extends String>> disabledTools;
     public final ModConfigSpec.EnumValue<OverlayAnchor> overlayAnchor;
     public final ModConfigSpec.IntValue overlayOffsetX;
@@ -111,6 +112,9 @@ public final class BridgeConfig {
         hostAccessEnabled = builder
                 .comment("Master switch for real-computer access. When enabled, file, CMD, query and game-action tools are available; when disabled, all real-side tools are unavailable.")
                 .define("host_access_enabled", true);
+        gameActionEnabled = builder
+                .comment("Game action tools under the host-access master switch. Forced off when host access is disabled.")
+                .define("game_action_enabled", true);
         disabledTools = builder
                 .comment("Per-tool disabled names. Groups are only visual; each entry controls one tool.")
                 .defineList("disabled_tools", List.of(), value -> value instanceof String);

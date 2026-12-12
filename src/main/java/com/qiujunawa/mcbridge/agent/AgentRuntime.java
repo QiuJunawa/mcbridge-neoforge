@@ -194,7 +194,7 @@ public final class AgentRuntime {
         @SuppressWarnings("unchecked")
         List<String> disabled = (List<String>) availability.get("disabled");
         List<String> lines = new ArrayList<>();
-        lines.add("Tool availability changed. Current available tools:");
+        lines.add("Tool availability changed. All registered tool definitions remain in the request list; only the following tools may be called:");
         for (Map.Entry<String, List<String>> group : byGroup.entrySet()) {
             lines.add("- " + group.getKey() + ": " + String.join(", ", group.getValue()));
         }
