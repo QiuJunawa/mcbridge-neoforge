@@ -92,6 +92,7 @@ public final class BridgeServer {
                 case "/plugins" -> sendJson(exchange, 200, Map.of("plugins", BridgePluginRegistry.summaries()));
                 case "/plugins/register" -> handleRegister(exchange);
                 case "/agent/status" -> sendJson(exchange, 200, AgentRuntime.get().status());
+                case "/agent/run" -> handleAgentRun(exchange);
                 case "/agent/environment" -> handleEnvironment(exchange, api);
                 case "/agent/tool" -> handleAgentTool(exchange, principal);
                 case "/ai/credential" -> handleCredential(exchange);
@@ -231,6 +232,35 @@ public final class BridgeServer {
         }
         AgentRuntime.get().credentials().push(request);
         sendJson(exchange, 200, Map.of("ok", true, "stored", true));
+    }
+
+    private static void handleAgentRun(HttpExchange exchange) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use POST for /agent/run.");
+            return;
+        }
+        int maxBody = BridgeConfig.CONFIG.maxBodyKb.get() * 1024;
+        byte[] body = exchange.getRequestBody().readNBytes(maxBody + 1);
+        if (body.length > maxBody) {
+            sendError(exchange, 413, "Request body exceeds configured max_body_kb.");
+            return;
+        }
+
+        Map<String, Object> request;
+        try {
+            request = Json.asObject(Json.parse(new String(body, StandardCharsets.UTF_8)));
+        } catch (IllegalArgumentException e) {
+            sendError(exchange, 400, "Invalid JSON: " + e.getMessage());
+            return;
+        }
+
+        String message = Json.asString(request.get("message"), "").trim();
+        boolean started = AgentRuntime.get().submit(message);
+        if (!started) {
+            sendError(exchange, 409, "Agent is already running or the message is blank.");
+            return;
+        }
+        sendJson(exchange, 200, Map.of("ok", true, "started", true));
     }
 
     private static void handleEnvironment(HttpExchange exchange, BridgeApi api) throws IOException {

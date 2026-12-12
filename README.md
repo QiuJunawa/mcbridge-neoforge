@@ -110,6 +110,16 @@ curl http://127.0.0.1:25580/plugins
 
 返回游戏内 Agent 状态、模型来源、消息/工具计数、当前 FS/CMD 模式；响应不包含 API Key 原文。
 
+### `POST /agent/run`
+
+向当前游戏内 Agent 会话提交一条消息，等价于游戏内 `/ai <message>`。请求体：
+
+```json
+{ "message": "List files in the current workspace." }
+```
+
+Agent 未运行且消息非空时返回 `{ "ok": true, "started": true }`；重复提交、消息空白或 Agent 已运行时返回 `409`。
+
 ### `POST /ai/credential`
 
 把 AOH 当前激活的 LLM 预设推送到模组，供游戏内 `/ai` Agent 使用。请求体：
