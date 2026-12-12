@@ -25,5 +25,6 @@ run-data
 logs
 *.log
 *.log.gz
+__pycache__/
 
 repo
