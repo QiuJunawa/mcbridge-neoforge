@@ -133,6 +133,20 @@ def fetch_chat_messages(step: str, since: int = 0, limit: int = 50, wait: float 
     return result
 
 
+def fetch_chat_pending(step: str, wait: float = 0.8) -> dict[str, Any]:
+    result = http_request("GET", "/chat/pending")
+    record(step, result)
+    time.sleep(wait)
+    return result
+
+
+def flush_chat_pending(step: str, reason: str = "script", wait: float = 0.8) -> dict[str, Any]:
+    result = http_request("POST", "/chat/flush", {"reason": reason})
+    record(step, result)
+    time.sleep(wait)
+    return result
+
+
 def analyze_image(image: Image.Image) -> dict[str, Any]:
     pixels = list(image.getdata())
     if not pixels:
@@ -398,6 +412,10 @@ def main() -> int:
             "filterMode": "ALL",
             "filteredPlayers": [],
             "maxHistory": 50,
+            "chatBatchMode": "SINGLE",
+            "chatBatchThreshold": 3,
+            "chatBatchIncludeSystem": False,
+            "chatBatchPendingLimit": 100,
         })
         run_command("chat-system-check", "list", wait=1.0)
         system_messages = fetch_chat_messages("chat-messages-after-system")
@@ -415,9 +433,62 @@ def main() -> int:
             "history_count": len((reply_messages.get("json") or {}).get("messages", [])),
             "system_history_count": len((system_messages.get("json") or {}).get("messages", [])),
         })
+
+        single_pending = fetch_chat_pending("chat-pending-single-default")
+        run_chat_config("chat-config-buffered-threshold-2", {
+            "chatBatchMode": "BUFFERED",
+            "chatBatchThreshold": 2,
+            "chatBatchIncludeSystem": False,
+            "chatBatchPendingLimit": 100,
+        })
+        fetch_chat_pending("chat-pending-buffered-ready")
+        run_action("batch-chat-one", "chat", {"message": "batch pending one"}, wait=1.0)
+        pending_one = fetch_chat_pending("chat-pending-after-one")
+        run_action("batch-chat-two", "chat", {"message": "batch pending two"}, wait=1.0)
+        pending_two = fetch_chat_pending("chat-pending-after-threshold")
+        threshold_messages = fetch_chat_messages("chat-messages-after-threshold-flush")
+        threshold_batch = [
+            item for item in (threshold_messages.get("json") or {}).get("messages", [])
+            if item.get("batchId")
+        ]
+        record("chat-batch-threshold-check", {
+            "status": 200,
+            "single_pending_count": (single_pending.get("json") or {}).get("pendingCount"),
+            "pending_after_one": (pending_one.get("json") or {}).get("pendingCount"),
+            "pending_after_two": (pending_two.get("json") or {}).get("pendingCount"),
+            "threshold_batch_count": len(threshold_batch),
+            "threshold_batch_size": threshold_batch[-1].get("batchSize") if threshold_batch else None,
+            "threshold_batch_reason": threshold_batch[-1].get("batchReason") if threshold_batch else None,
+        })
+
+        run_chat_config("chat-config-buffered-threshold-10", {
+            "chatBatchMode": "BUFFERED",
+            "chatBatchThreshold": 10,
+        })
+        run_action("batch-chat-manual", "chat", {"message": "batch manual flush"}, wait=1.0)
+        pending_manual = fetch_chat_pending("chat-pending-before-manual-flush")
+        manual_flush = flush_chat_pending("chat-flush-manual", "script")
+        manual_messages = fetch_chat_messages("chat-messages-after-manual-flush")
+        manual_batch = [
+            item for item in (manual_messages.get("json") or {}).get("messages", [])
+            if item.get("batchId")
+        ]
+        record("chat-batch-manual-check", {
+            "status": 200,
+            "pending_before_flush": (pending_manual.get("json") or {}).get("pendingCount"),
+            "flushed_count": (manual_flush.get("json") or {}).get("messageCount"),
+            "manual_batch_count": len(manual_batch),
+            "manual_batch_size": manual_batch[-1].get("batchSize") if manual_batch else None,
+            "manual_batch_reason": manual_batch[-1].get("batchReason") if manual_batch else None,
+        })
+
         run_chat_config("chat-config-restore", {
             "ignoreSelf": True,
             "includeSystemMessages": False,
+            "chatBatchMode": "SINGLE",
+            "chatBatchThreshold": 3,
+            "chatBatchIncludeSystem": False,
+            "chatBatchPendingLimit": 100,
         })
 
         query_actions = [

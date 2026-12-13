@@ -1,8 +1,8 @@
-# MC Bridge 2.0.0 — NeoForge 1.21.1 外部插件桥接
+# MC Bridge 2.1.0 — NeoForge 1.21.1 外部插件桥接
 
-本模组在 Minecraft 进程内提供一个本地 JSON HTTP 服务，供外部 AOH 插件、自动化工具或 AI 客户端查询游戏状态、读取聊天历史、发送带前缀的 AI 回复，并在授权后执行有限游戏动作。
+本模组在 Minecraft 进程内提供一个本地 JSON HTTP 服务，供外部 AOH 插件、自动化工具或 AI 客户端查询游戏状态、读取聊天历史、按逐条或缓冲打包模式处理入站玩家消息、发送带前缀的 AI 回复，并在授权后执行有限游戏动作。
 
-2.0.0 重制版移除了内嵌网页、MCEF/JCEF 浏览器、游戏内 HUD 覆盖层和旧版 `/ai` 命令体系；模组自身不生成或承载 HTML 前端。AI 侧的连接、聊天行为、前缀、过滤名单和历史上限都在 AOH 的 `mcbridge` 插件 Bridge 面板中配置。
+2.0.0 重制版移除了内嵌网页、MCEF/JCEF 浏览器、游戏内 HUD 覆盖层和旧版 `/ai` 命令体系；模组自身不生成或承载 HTML 前端。2.1.0 在此基础上新增入站消息待打包缓冲、阈值/按键/面板手动 flush 和批量历史字段。AI 侧的连接、聊天行为、前缀、过滤名单、打包模式和历史上限都在 AOH 的 `mcbridge` 插件 Bridge 面板中配置。
 
 配套 AOH 插件仓库：[`QiuJunawa/AOH_Plugins`](https://github.com/QiuJunawa/AOH_Plugins) 中的 `mcbridge` 插件。
 
@@ -27,7 +27,7 @@
 
 ## 快速使用
 
-1. 将 `mcbridge-2.0.0.jar` 放入 Minecraft `mods` 目录。
+1. 将 `mcbridge-2.1.0.jar` 放入 Minecraft `mods` 目录。
 2. 启动游戏，外部 AOH 页面加载 `mcbridge` 插件。
 3. 在 Bridge 面板填写本地地址；默认回环地址为 `http://127.0.0.1:25580`。
 4. 需要局域网其他设备访问时，在面板切换到 LAN 绑定，并配置主 Token 或插件 Token。
@@ -61,6 +61,10 @@
 | `chat_filter_mode` | `ALL` | `ALL` 全部记录；`WHITELIST` 只记录名单内玩家；`BLACKLIST` 排除名单内玩家。 |
 | `filtered_players` | 空 | 白名单或黑名单玩家名，不区分大小写。 |
 | `chat_max_history` | `200` | 内存保留消息条数，范围 10–2000；旧消息自动丢弃。 |
+| `chat_batch_mode` | `SINGLE` | `SINGLE` 逐条写入历史；`BUFFERED` 先进入待打包缓冲，达到阈值或手动 flush 后写入历史。 |
+| `chat_batch_threshold` | `3` | 缓冲模式下自动 flush 的消息条数，范围 1–20。 |
+| `chat_batch_include_system` | `false` | 系统消息是否也进入缓冲；默认绕过缓冲直接写入历史。 |
+| `chat_batch_pending_limit` | `100` | 待打包缓冲上限，范围 10–500；超出后最旧待打包消息自动 flush。 |
 
 ### 保留的 Agent/主机工具配置
 
@@ -113,13 +117,31 @@ Query 参数：
       "message": "There are 1 of a max of 8 players online: Dev",
       "system": true,
       "target": "",
-      "source": "ClientChatReceivedEvent.System"
+      "source": "ClientChatReceivedEvent.System",
+      "batchId": "",
+      "batchIndex": 0,
+      "batchSize": 1,
+      "batchReason": "single"
     }
   ],
   "count": 1,
   "latestId": 1
 }
 ```
+
+### `GET /chat/pending`
+
+读取缓冲模式下尚未 flush 的待打包消息、条数、阈值和最旧时间。逐条模式下 `pendingCount` 应为 `0`。
+
+### `POST /chat/flush`
+
+手动把当前待打包消息 flush 成一个批量组并写入聊天历史。请求体可选：
+
+```json
+{ "reason": "panel" }
+```
+
+`reason` 可记录 `panel`、`shortcut`、`script`、`threshold` 或 `limit`；响应包含 `batchId`、`messageCount` 和批量消息列表。游戏内默认快捷键为 `J`，可在原版控制选项中改键；AOH 面板按钮和 `Ctrl+Enter` 也会触发手动 flush。
 
 ### `GET /chat/config`
 
@@ -141,7 +163,11 @@ Query 参数：
   "replyStyle": "PREFIX_AND_TARGET",
   "filterMode": "ALL",
   "filteredPlayers": [],
-  "maxHistory": 200
+  "maxHistory": 200,
+  "chatBatchMode": "BUFFERED",
+  "chatBatchThreshold": 3,
+  "chatBatchIncludeSystem": false,
+  "chatBatchPendingLimit": 100
 }
 ```
 
@@ -312,6 +338,8 @@ src/main/java/com/qiujunawa/mcbridge/
 ├── agent/                          # 会话、LLM 客户端、运行时与工具注册
 ├── agent/tool/                     # 本机文件、CMD 与游戏动作工具
 ├── client/ClientBridge.java         # 客户端状态、动作、截图实现
+├── client/ChatBatchKeyBinding.java   # 待打包消息 flush 按键注册
+├── client/ChatBatchKeyHandler.java  # 客户端 tick 消费 flush 按键
 ├── client/BridgeCommands.java       # 配对审批命令
 └── server/ServerBridge.java         # 专用服务端状态、命令、查询实现
 ```

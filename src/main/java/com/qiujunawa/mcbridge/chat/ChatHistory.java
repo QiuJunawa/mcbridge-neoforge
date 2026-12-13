@@ -14,8 +14,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * In-memory chat history exposed to the authenticated external AOH plugin.
  *
  * <p>Records are kept only for the current process. The history is bounded, so a long
- * session cannot grow without limit. Sensitive pairing or session tokens are never
- * stored here.</p>
+ * session cannot grow without limit. Pending batch messages are held separately and are
+ * not visible to {@code /chat/messages} until they are flushed. Sensitive pairing or
+ * session tokens are never stored here.</p>
  */
 public final class ChatHistory {
 
@@ -30,11 +31,43 @@ public final class ChatHistory {
             String message,
             boolean system,
             String target,
-            String source
+            String source,
+            String batchId,
+            int batchIndex,
+            int batchSize,
+            String batchReason
     ) {
         public Map<String, Object> toMap() {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("id", id);
+            out.put("time", time);
+            out.put("side", side);
+            out.put("sender", sender);
+            out.put("uuid", uuid);
+            out.put("message", message);
+            out.put("system", system);
+            out.put("target", target == null ? "" : target);
+            out.put("source", source == null ? "" : source);
+            out.put("batchId", batchId == null ? "" : batchId);
+            out.put("batchIndex", batchIndex);
+            out.put("batchSize", batchSize);
+            out.put("batchReason", batchReason == null ? "" : batchReason);
+            return out;
+        }
+    }
+
+    private record Pending(
+            long time,
+            String side,
+            String sender,
+            String uuid,
+            String message,
+            boolean system,
+            String target,
+            String source
+    ) {
+        Map<String, Object> toMap() {
+            Map<String, Object> out = new LinkedHashMap<>();
             out.put("time", time);
             out.put("side", side);
             out.put("sender", sender);
@@ -49,7 +82,9 @@ public final class ChatHistory {
 
     private static final ChatHistory INSTANCE = new ChatHistory();
     private final ConcurrentLinkedDeque<Entry> entries = new ConcurrentLinkedDeque<>();
+    private final ConcurrentLinkedDeque<Pending> pending = new ConcurrentLinkedDeque<>();
     private final AtomicLong ids = new AtomicLong(0);
+    private final AtomicLong batchIds = new AtomicLong(0);
 
     private ChatHistory() {
     }
@@ -76,8 +111,22 @@ public final class ChatHistory {
             return null;
         }
 
-        Entry entry = new Entry(
-                ids.incrementAndGet(),
+        boolean bufferSystem = system && config.chatBatchIncludeSystem.get();
+        if (config.chatBatchMode.get() == BridgeConfig.ChatBatchMode.BUFFERED && (!system || bufferSystem)) {
+            addPending(new Pending(
+                    System.currentTimeMillis(),
+                    side,
+                    normalizedSender,
+                    uuid == null ? "" : uuid,
+                    normalizedMessage,
+                    system,
+                    target == null ? "" : target.trim(),
+                    source == null ? "" : source.trim()
+            ));
+            return null;
+        }
+
+        return addEntry(
                 System.currentTimeMillis(),
                 side,
                 normalizedSender,
@@ -85,11 +134,72 @@ public final class ChatHistory {
                 normalizedMessage,
                 system,
                 target == null ? "" : target.trim(),
-                source == null ? "" : source.trim()
+                source == null ? "" : source.trim(),
+                "",
+                0,
+                1,
+                "single"
         );
-        entries.addLast(entry);
-        trim(config.maxHistory.get());
-        return entry;
+    }
+
+    private void addPending(Pending item) {
+        pending.addLast(item);
+        BridgeConfig config = BridgeConfig.CONFIG;
+        int pendingLimit = Math.max(10, config.chatBatchPendingLimit.get());
+        if (pending.size() > pendingLimit) {
+            flushPending("limit");
+            return;
+        }
+        int threshold = Math.max(1, config.chatBatchThreshold.get());
+        if (pending.size() >= threshold) {
+            flushPending("threshold");
+        }
+    }
+
+    public Map<String, Object> flushPending(String reason) {
+        List<Pending> drained = new ArrayList<>();
+        Pending item;
+        while ((item = pending.pollFirst()) != null) {
+            drained.add(item);
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("flushed", !drained.isEmpty());
+        out.put("reason", reason == null || reason.isBlank() ? "manual" : reason.trim());
+        out.put("messageCount", drained.size());
+
+        if (drained.isEmpty()) {
+            out.put("batchId", "");
+            out.put("messages", List.of());
+            return out;
+        }
+
+        String batchId = "b-" + System.currentTimeMillis() + "-" + batchIds.incrementAndGet();
+        int size = drained.size();
+        List<Map<String, Object>> messages = new ArrayList<>();
+        for (int index = 0; index < size; index++) {
+            Pending p = drained.get(index);
+            Entry entry = addEntry(
+                    p.time(),
+                    p.side(),
+                    p.sender(),
+                    p.uuid(),
+                    p.message(),
+                    p.system(),
+                    p.target(),
+                    p.source(),
+                    batchId,
+                    index,
+                    size,
+                    String.valueOf(out.get("reason"))
+            );
+            messages.add(entry.toMap());
+        }
+
+        out.put("batchId", batchId);
+        out.put("messages", messages);
+        return out;
     }
 
     public List<Map<String, Object>> recent(long sinceId, int limit) {
@@ -117,6 +227,29 @@ public final class ChatHistory {
 
     public void clear() {
         entries.clear();
+        pending.clear();
+    }
+
+    public Map<String, Object> pendingSnapshot() {
+        BridgeConfig config = BridgeConfig.CONFIG;
+        List<Map<String, Object>> messages = new ArrayList<>();
+        long oldestTime = 0;
+        for (Pending item : pending) {
+            if (oldestTime == 0 || item.time() < oldestTime) {
+                oldestTime = item.time();
+            }
+            messages.add(item.toMap());
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("mode", config.chatBatchMode.get().name());
+        out.put("threshold", config.chatBatchThreshold.get());
+        out.put("pendingLimit", config.chatBatchPendingLimit.get());
+        out.put("includeSystem", config.chatBatchIncludeSystem.get());
+        out.put("pendingCount", pending.size());
+        out.put("oldestTime", oldestTime);
+        out.put("messages", messages);
+        return out;
     }
 
     public Map<String, Object> snapshot() {
@@ -131,8 +264,13 @@ public final class ChatHistory {
         out.put("filterMode", config.filterMode.get().name());
         out.put("filteredPlayers", List.copyOf(config.filteredPlayers.get()));
         out.put("maxHistory", config.maxHistory.get());
+        out.put("chatBatchMode", config.chatBatchMode.get().name());
+        out.put("chatBatchThreshold", config.chatBatchThreshold.get());
+        out.put("chatBatchIncludeSystem", config.chatBatchIncludeSystem.get());
+        out.put("chatBatchPendingLimit", config.chatBatchPendingLimit.get());
         out.put("latestId", latestId());
         out.put("count", entries.size());
+        out.put("pendingCount", pending.size());
         return out;
     }
 
@@ -153,6 +291,28 @@ public final class ChatHistory {
             case WHITELIST -> filtered.contains(name);
             case BLACKLIST -> !filtered.contains(name);
         };
+    }
+
+    private Entry addEntry(long time, String side, String sender, String uuid, String message, boolean system,
+                           String target, String source, String batchId, int batchIndex, int batchSize, String batchReason) {
+        Entry entry = new Entry(
+                ids.incrementAndGet(),
+                time,
+                side,
+                sender,
+                uuid,
+                message,
+                system,
+                target,
+                source,
+                batchId,
+                batchIndex,
+                batchSize,
+                batchReason
+        );
+        entries.addLast(entry);
+        trim(BridgeConfig.CONFIG.maxHistory.get());
+        return entry;
     }
 
     private void trim(int maxHistory) {

@@ -111,8 +111,10 @@ public final class BridgeServer {
                 case "/plugins" -> sendJson(exchange, 200, Map.of("plugins", BridgePluginRegistry.summaries()));
                 case "/plugins/register" -> handleRegister(exchange);
                 case "/chat/messages" -> handleChatMessages(exchange);
+                case "/chat/pending" -> handleChatPending(exchange, principal);
                 case "/chat/config" -> handleChatConfig(exchange, api, principal);
                 case "/chat/reply" -> handleChatReply(exchange, api, principal);
+                case "/chat/flush" -> handleChatFlush(exchange, principal);
                 case "/chat/clear" -> handleChatClear(exchange, principal);
                 case "/agent/status" -> sendJson(exchange, 200, AgentRuntime.get().status());
                 case "/agent/run" -> handleAgentRun(exchange);
@@ -233,6 +235,32 @@ public final class BridgeServer {
         ));
     }
 
+    private static void handleChatPending(HttpExchange exchange, Principal principal) throws IOException {
+        if (!"GET".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use GET for /chat/pending.");
+            return;
+        }
+        if (!BridgePluginRegistry.allows(principal, "chat")) {
+            sendError(exchange, 403, "Plugin identity is not allowed to read pending chat messages.");
+            return;
+        }
+        sendJson(exchange, 200, ChatHistory.get().pendingSnapshot());
+    }
+
+    private static void handleChatFlush(HttpExchange exchange, Principal principal) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use POST for /chat/flush.");
+            return;
+        }
+        if (!BridgePluginRegistry.allows(principal, "chat_reply")) {
+            sendError(exchange, 403, "Plugin identity is not allowed to flush buffered chat messages.");
+            return;
+        }
+        Map<String, Object> body = readJsonBody(exchange);
+        String reason = Json.asString(body.get("reason"), "panel");
+        sendJson(exchange, 200, ChatHistory.get().flushPending(reason));
+    }
+
     private static void handleChatConfig(HttpExchange exchange, BridgeApi api, Principal principal) throws IOException {
         if ("GET".equals(exchange.getRequestMethod())) {
             sendJson(exchange, 200, ChatHistory.get().snapshot());
@@ -301,6 +329,31 @@ public final class BridgeServer {
                 throw new IllegalArgumentException("maxHistory must be between 10 and 2000.");
             }
             BridgeConfig.CONFIG.maxHistory.set(maxHistory);
+        }
+        if (body.containsKey("chatBatchMode")) {
+            String raw = Json.asString(body.get("chatBatchMode"), BridgeConfig.CONFIG.chatBatchMode.get().name()).trim();
+            try {
+                BridgeConfig.CONFIG.chatBatchMode.set(BridgeConfig.ChatBatchMode.valueOf(raw.toUpperCase(Locale.ROOT)));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Unknown chat batch mode: " + raw);
+            }
+        }
+        if (body.containsKey("chatBatchThreshold")) {
+            int threshold = Json.asInt(body.get("chatBatchThreshold"), BridgeConfig.CONFIG.chatBatchThreshold.get());
+            if (threshold < 1 || threshold > 20) {
+                throw new IllegalArgumentException("chatBatchThreshold must be between 1 and 20.");
+            }
+            BridgeConfig.CONFIG.chatBatchThreshold.set(threshold);
+        }
+        if (body.containsKey("chatBatchIncludeSystem")) {
+            BridgeConfig.CONFIG.chatBatchIncludeSystem.set(Json.asBool(body.get("chatBatchIncludeSystem"), BridgeConfig.CONFIG.chatBatchIncludeSystem.get()));
+        }
+        if (body.containsKey("chatBatchPendingLimit")) {
+            int pendingLimit = Json.asInt(body.get("chatBatchPendingLimit"), BridgeConfig.CONFIG.chatBatchPendingLimit.get());
+            if (pendingLimit < 10 || pendingLimit > 500) {
+                throw new IllegalArgumentException("chatBatchPendingLimit must be between 10 and 500.");
+            }
+            BridgeConfig.CONFIG.chatBatchPendingLimit.set(pendingLimit);
         }
     }
 

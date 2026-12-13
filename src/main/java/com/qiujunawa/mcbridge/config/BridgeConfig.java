@@ -49,6 +49,13 @@ public final class BridgeConfig {
         BLACKLIST
     }
 
+    public enum ChatBatchMode {
+        /** Write each captured message directly to history. */
+        SINGLE,
+        /** Hold player messages in a pending buffer until threshold or manual flush. */
+        BUFFERED
+    }
+
     public final ModConfigSpec.BooleanValue enabled;
     public final ModConfigSpec.EnumValue<BindMode> bindMode;
     public final ModConfigSpec.IntValue port;
@@ -82,6 +89,10 @@ public final class BridgeConfig {
     public final ModConfigSpec.EnumValue<PlayerFilterMode> filterMode;
     public final ModConfigSpec.ConfigValue<List<? extends String>> filteredPlayers;
     public final ModConfigSpec.IntValue maxHistory;
+    public final ModConfigSpec.EnumValue<ChatBatchMode> chatBatchMode;
+    public final ModConfigSpec.IntValue chatBatchThreshold;
+    public final ModConfigSpec.BooleanValue chatBatchIncludeSystem;
+    public final ModConfigSpec.IntValue chatBatchPendingLimit;
 
     private BridgeConfig(ModConfigSpec.Builder builder) {
         enabled = builder
@@ -179,6 +190,18 @@ public final class BridgeConfig {
         maxHistory = builder
                 .comment("Maximum retained chat messages. Older messages are discarded.")
                 .defineInRange("chat_max_history", 200, 10, 2000);
+        chatBatchMode = builder
+                .comment("SINGLE sends each message directly; BUFFERED batches pending messages until flush.")
+                .defineEnum("chat_batch_mode", ChatBatchMode.SINGLE);
+        chatBatchThreshold = builder
+                .comment("Number of buffered player messages that trigger an automatic flush.")
+                .defineInRange("chat_batch_threshold", 3, 1, 20);
+        chatBatchIncludeSystem = builder
+                .comment("Keep system messages in the batch buffer; otherwise system messages bypass the buffer.")
+                .define("chat_batch_include_system", false);
+        chatBatchPendingLimit = builder
+                .comment("Maximum pending buffered messages before the oldest pending batch is force flushed.")
+                .defineInRange("chat_batch_pending_limit", 100, 10, 500);
     }
 
     public static final ModConfigSpec SPEC;
@@ -193,7 +216,7 @@ public final class BridgeConfig {
     public static List<String> toolList() {
         return List.of(
                 "health", "info", "state", "players", "screenshot",
-                "chat", "chat_reply", "command", "look", "jump", "attack", "break_block", "use", "hotbar_slot",
+                "chat", "chat_reply", "chat_pending", "chat_flush", "command", "look", "jump", "attack", "break_block", "use", "hotbar_slot",
                 "nearby_entities", "block_at"
         );
     }
