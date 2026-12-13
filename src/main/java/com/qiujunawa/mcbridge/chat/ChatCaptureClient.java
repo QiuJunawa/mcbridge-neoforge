@@ -30,7 +30,7 @@ public final class ChatCaptureClient {
 
         boolean system = event.isSystem();
         if (system) {
-            ChatHistory.get().record(
+            var recorded = ChatHistory.get().record(
                     "client",
                     "System",
                     event.getSender().toString(),
@@ -39,6 +39,9 @@ public final class ChatCaptureClient {
                     "",
                     "ClientChatReceivedEvent.System"
             );
+            if (recorded != null) {
+                ClientUiCapture.markNetworkRecorded();
+            }
             return;
         }
 
@@ -62,7 +65,7 @@ public final class ChatCaptureClient {
                     .orElse("");
         }
 
-        ChatHistory.get().record(
+        var recorded = ChatHistory.get().record(
                 "client",
                 senderName,
                 event.getSender().toString(),
@@ -71,5 +74,8 @@ public final class ChatCaptureClient {
                 targetName,
                 "ClientChatReceivedEvent.Player"
         );
+        if (recorded != null) {
+            ClientUiCapture.markNetworkRecorded();
+        }
     }
 }

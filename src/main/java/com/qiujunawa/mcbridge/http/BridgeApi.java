@@ -21,6 +21,9 @@ public interface BridgeApi {
     /** Snapshot of session, player, world and inventory. */
     Map<String, Object> state();
 
+    /** Snapshot of non-chat client UI overlays, when available. */
+    Map<String, Object> overlayState();
+
     /** Online players, when available. */
     List<Map<String, Object>> players();
 

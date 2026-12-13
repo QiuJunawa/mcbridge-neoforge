@@ -84,6 +84,10 @@ public final class BridgeConfig {
     public final ModConfigSpec.BooleanValue watchOtherPlayers;
     public final ModConfigSpec.BooleanValue ignoreSelf;
     public final ModConfigSpec.BooleanValue includeSystemMessages;
+    public final ModConfigSpec.BooleanValue captureActionbar;
+    public final ModConfigSpec.BooleanValue captureTitles;
+    public final ModConfigSpec.BooleanValue captureToasts;
+    public final ModConfigSpec.BooleanValue captureLocalChat;
     public final ModConfigSpec.ConfigValue<String> replyPrefix;
     public final ModConfigSpec.EnumValue<ReplyStyle> replyStyle;
     public final ModConfigSpec.EnumValue<PlayerFilterMode> filterMode;
@@ -173,8 +177,20 @@ public final class BridgeConfig {
                 .comment("Do not store messages sent by the local player on the client side.")
                 .define("ignore_self", true);
         includeSystemMessages = builder
-                .comment("Include system/overlay messages. Most plugin workflows should leave this off.")
+                .comment("Include system/chat-window messages. Most plugin workflows should leave this off.")
                 .define("include_system_messages", false);
+        captureActionbar = builder
+                .comment("Capture Actionbar/overlay messages that bypass the normal chat event.")
+                .define("chat_capture_actionbar", true);
+        captureTitles = builder
+                .comment("Capture title and subtitle messages that bypass the normal chat event.")
+                .define("chat_capture_titles", true);
+        captureToasts = builder
+                .comment("Capture advancement, recipe and system toast notifications.")
+                .define("chat_capture_toasts", false);
+        captureLocalChat = builder
+                .comment("Capture messages added directly to the client chat component without a network packet.")
+                .define("chat_capture_local_chat", true);
         replyPrefix = builder
                 .comment("Prefix added to AI replies so players can distinguish AI messages from player messages.")
                 .define("reply_prefix", "[AI]");

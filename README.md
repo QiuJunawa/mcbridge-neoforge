@@ -1,8 +1,8 @@
-# MC Bridge 2.1.0 — NeoForge 1.21.1 外部插件桥接
+# MC Bridge 2.2.0 — NeoForge 1.21.1 外部插件桥接
 
-本模组在 Minecraft 进程内提供一个本地 JSON HTTP 服务，供外部 AOH 插件、自动化工具或 AI 客户端查询游戏状态、读取聊天历史、按逐条或缓冲打包模式处理入站玩家消息、发送带前缀的 AI 回复，并在授权后执行有限游戏动作。
+本模组在 Minecraft 进程内提供一个本地 JSON HTTP 服务，供外部 AOH 插件、自动化工具或 AI 客户端查询游戏状态、读取聊天历史、按逐条或缓冲打包模式处理入站玩家消息、读取独立的客户端界面元素快照、发送带前缀的 AI 回复，并在授权后执行有限游戏动作。
 
-2.0.0 重制版移除了内嵌网页、MCEF/JCEF 浏览器、游戏内 HUD 覆盖层和旧版 `/ai` 命令体系；模组自身不生成或承载 HTML 前端。2.1.0 在此基础上新增入站消息待打包缓冲、阈值/按键/面板手动 flush 和批量历史字段。AI 侧的连接、聊天行为、前缀、过滤名单、打包模式和历史上限都在 AOH 的 `mcbridge` 插件 Bridge 面板中配置。
+2.0.0 重制版移除了内嵌网页、MCEF/JCEF 浏览器、游戏内 HUD 覆盖层和旧版 `/ai` 命令体系；模组自身不生成或承载 HTML 前端。2.1.0 新增入站消息待打包缓冲、阈值/按键/面板手动 flush 和批量历史字段。2.2.0 将 Actionbar、标题/字幕、Toast 和本地聊天条目拆到独立的 `/ui/state` 快照与插件工具，不再混入聊天历史；截图工具仅在宿主/模型声明视觉输入支持时可被 AI 直接查看。AI 侧的连接、聊天行为、前缀、过滤名单、打包模式和历史上限都在 AOH 的 `mcbridge` 插件 Bridge 面板中配置。
 
 配套 AOH 插件仓库：[`QiuJunawa/AOH_Plugins`](https://github.com/QiuJunawa/AOH_Plugins) 中的 `mcbridge` 插件。
 
@@ -27,7 +27,7 @@
 
 ## 快速使用
 
-1. 将 `mcbridge-2.1.0.jar` 放入 Minecraft `mods` 目录。
+1. 将 `mcbridge-2.2.0.jar` 放入 Minecraft `mods` 目录。
 2. 启动游戏，外部 AOH 页面加载 `mcbridge` 插件。
 3. 在 Bridge 面板填写本地地址；默认回环地址为 `http://127.0.0.1:25580`。
 4. 需要局域网其他设备访问时，在面板切换到 LAN 绑定，并配置主 Token 或插件 Token。
@@ -55,7 +55,11 @@
 | `chat_enabled` | `true` | 是否采集聊天历史。 |
 | `watch_other_players` | `true` | 是否记录其他玩家消息。 |
 | `ignore_self` | `true` | 客户端侧是否忽略本地玩家自己发送的消息。 |
-| `include_system_messages` | `false` | 是否记录系统/提示消息。 |
+| `include_system_messages` | `false` | 是否记录普通网络系统消息。 |
+| `chat_capture_actionbar` | `true` | 是否采集 Actionbar 覆盖层提示，写入独立 UI 快照。 |
+| `chat_capture_titles` | `true` | 是否采集标题与字幕，写入独立 UI 快照。 |
+| `chat_capture_toasts` | `false` | 是否采集 Toast 通知，写入独立 UI 快照。 |
+| `chat_capture_local_chat` | `true` | 是否采集直接写入客户端聊天框的本地条目，写入独立 UI 快照。 |
 | `reply_prefix` | `[AI]` | AI 回复前缀，用于区分玩家消息和 AI 消息。 |
 | `reply_style` | `PREFIX` | `PREFIX` 输出 `[前缀] 消息`；`PREFIX_AND_TARGET` 输出 `[前缀] 目标: 消息`。 |
 | `chat_filter_mode` | `ALL` | `ALL` 全部记录；`WHITELIST` 只记录名单内玩家；`BLACKLIST` 排除名单内玩家。 |
@@ -220,13 +224,17 @@ curl http://127.0.0.1:25580/health
 
 返回玩家、世界、背包、准星目标等状态快照。客户端与专用服务端返回字段按所在端能力有所不同。
 
+### `GET /ui/state`
+
+返回不经过聊天网络通道的客户端界面元素快照：Actionbar、标题/字幕、Toast 通知和本地聊天条目。这些内容单独返回，不进入聊天历史；各分类由对应配置开关控制。
+
 ### `GET /players`
 
 返回在线玩家列表。
 
 ### `GET /screenshot`
 
-客户端返回 PNG 截图；专用服务端没有帧缓冲，返回 `501`。
+客户端返回 PNG 截图；专用服务端没有帧缓冲，返回 `501`。截图只有在宿主/模型声明视觉输入支持时才能被 AI 直接查看；插件会把 Base64 尽量写入 VFS，并在结果中标记 `visionSupported`。
 
 ### `POST /action`
 

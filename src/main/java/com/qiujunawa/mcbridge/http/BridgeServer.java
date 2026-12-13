@@ -105,6 +105,7 @@ public final class BridgeServer {
                 case "/info" -> sendJson(exchange, 200, info(api, principal));
                 case "/bridge/connection" -> handleConnection(exchange, api, principal);
                 case "/state" -> sendJson(exchange, 200, api.state());
+                case "/ui/state" -> sendJson(exchange, 200, api.overlayState());
                 case "/players" -> sendJson(exchange, 200, Map.of("players", api.players()));
                 case "/screenshot" -> handleScreenshot(exchange, api);
                 case "/action" -> handleAction(exchange, api, principal);
@@ -293,6 +294,18 @@ public final class BridgeServer {
         }
         if (body.containsKey("includeSystemMessages")) {
             BridgeConfig.CONFIG.includeSystemMessages.set(Json.asBool(body.get("includeSystemMessages"), BridgeConfig.CONFIG.includeSystemMessages.get()));
+        }
+        if (body.containsKey("captureActionbar")) {
+            BridgeConfig.CONFIG.captureActionbar.set(Json.asBool(body.get("captureActionbar"), BridgeConfig.CONFIG.captureActionbar.get()));
+        }
+        if (body.containsKey("captureTitles")) {
+            BridgeConfig.CONFIG.captureTitles.set(Json.asBool(body.get("captureTitles"), BridgeConfig.CONFIG.captureTitles.get()));
+        }
+        if (body.containsKey("captureToasts")) {
+            BridgeConfig.CONFIG.captureToasts.set(Json.asBool(body.get("captureToasts"), BridgeConfig.CONFIG.captureToasts.get()));
+        }
+        if (body.containsKey("captureLocalChat")) {
+            BridgeConfig.CONFIG.captureLocalChat.set(Json.asBool(body.get("captureLocalChat"), BridgeConfig.CONFIG.captureLocalChat.get()));
         }
         if (body.containsKey("replyPrefix")) {
             BridgeConfig.CONFIG.replyPrefix.set(cleanReplyPrefix(Json.asString(body.get("replyPrefix"), BridgeConfig.CONFIG.replyPrefix.get())));
@@ -766,6 +779,11 @@ public final class BridgeServer {
 
         @Override
         public Map<String, Object> state() {
+            return Map.of("available", false, "reason", "No client or server bridge is attached.");
+        }
+
+        @Override
+        public Map<String, Object> overlayState() {
             return Map.of("available", false, "reason", "No client or server bridge is attached.");
         }
 

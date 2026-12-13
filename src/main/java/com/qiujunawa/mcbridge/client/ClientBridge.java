@@ -1,5 +1,6 @@
 package com.qiujunawa.mcbridge.client;
 
+import com.qiujunawa.mcbridge.chat.ClientUiCapture;
 import com.qiujunawa.mcbridge.http.BridgeApi;
 import com.qiujunawa.mcbridge.http.BridgeServer;
 import com.qiujunawa.mcbridge.http.Json;
@@ -70,6 +71,11 @@ public final class ClientBridge implements BridgeApi {
     @Override
     public Map<String, Object> state() {
         return onGameThread(this::readState);
+    }
+
+    @Override
+    public Map<String, Object> overlayState() {
+        return onGameThread(ClientUiCapture::snapshot);
     }
 
     @Override

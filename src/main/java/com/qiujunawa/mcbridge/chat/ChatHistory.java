@@ -32,6 +32,7 @@ public final class ChatHistory {
             boolean system,
             String target,
             String source,
+            String kind,
             String batchId,
             int batchIndex,
             int batchSize,
@@ -48,6 +49,7 @@ public final class ChatHistory {
             out.put("system", system);
             out.put("target", target == null ? "" : target);
             out.put("source", source == null ? "" : source);
+            out.put("kind", kind == null || kind.isBlank() ? "chat" : kind);
             out.put("batchId", batchId == null ? "" : batchId);
             out.put("batchIndex", batchIndex);
             out.put("batchSize", batchSize);
@@ -64,7 +66,8 @@ public final class ChatHistory {
             String message,
             boolean system,
             String target,
-            String source
+            String source,
+            String kind
     ) {
         Map<String, Object> toMap() {
             Map<String, Object> out = new LinkedHashMap<>();
@@ -76,6 +79,7 @@ public final class ChatHistory {
             out.put("system", system);
             out.put("target", target == null ? "" : target);
             out.put("source", source == null ? "" : source);
+            out.put("kind", kind == null || kind.isBlank() ? "chat" : kind);
             return out;
         }
     }
@@ -94,11 +98,17 @@ public final class ChatHistory {
     }
 
     public Entry record(String side, String sender, String uuid, String message, boolean system, String target, String source) {
+        return record(side, sender, uuid, message, system, target, source, "chat");
+    }
+
+    public Entry record(String side, String sender, String uuid, String message, boolean system, String target, String source, String kind) {
         BridgeConfig config = BridgeConfig.CONFIG;
         if (!config.chatEnabled.get()) {
             return null;
         }
-        if (system && !config.includeSystemMessages.get()) {
+        String normalizedKind = kind == null || kind.isBlank() ? "chat" : kind.trim();
+        boolean uiMessage = !"chat".equals(normalizedKind);
+        if (system && !uiMessage && !config.includeSystemMessages.get()) {
             return null;
         }
         if (!system && !matchesPlayerFilter(sender)) {
@@ -121,7 +131,8 @@ public final class ChatHistory {
                     normalizedMessage,
                     system,
                     target == null ? "" : target.trim(),
-                    source == null ? "" : source.trim()
+                    source == null ? "" : source.trim(),
+                    normalizedKind
             ));
             return null;
         }
@@ -135,6 +146,7 @@ public final class ChatHistory {
                 system,
                 target == null ? "" : target.trim(),
                 source == null ? "" : source.trim(),
+                normalizedKind,
                 "",
                 0,
                 1,
@@ -189,6 +201,7 @@ public final class ChatHistory {
                     p.system(),
                     p.target(),
                     p.source(),
+                    p.kind(),
                     batchId,
                     index,
                     size,
@@ -259,6 +272,10 @@ public final class ChatHistory {
         out.put("watchOtherPlayers", config.watchOtherPlayers.get());
         out.put("ignoreSelf", config.ignoreSelf.get());
         out.put("includeSystemMessages", config.includeSystemMessages.get());
+        out.put("captureActionbar", config.captureActionbar.get());
+        out.put("captureTitles", config.captureTitles.get());
+        out.put("captureToasts", config.captureToasts.get());
+        out.put("captureLocalChat", config.captureLocalChat.get());
         out.put("replyPrefix", config.replyPrefix.get());
         out.put("replyStyle", config.replyStyle.get().name());
         out.put("filterMode", config.filterMode.get().name());
@@ -294,7 +311,7 @@ public final class ChatHistory {
     }
 
     private Entry addEntry(long time, String side, String sender, String uuid, String message, boolean system,
-                           String target, String source, String batchId, int batchIndex, int batchSize, String batchReason) {
+                           String target, String source, String kind, String batchId, int batchIndex, int batchSize, String batchReason) {
         Entry entry = new Entry(
                 ids.incrementAndGet(),
                 time,
@@ -305,6 +322,7 @@ public final class ChatHistory {
                 system,
                 target,
                 source,
+                kind == null || kind.isBlank() ? "chat" : kind,
                 batchId,
                 batchIndex,
                 batchSize,

@@ -67,6 +67,14 @@ public final class ServerBridge implements BridgeApi {
     }
 
     @Override
+    public Map<String, Object> overlayState() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("available", false);
+        out.put("reason", "Dedicated server has no client UI overlays.");
+        return out;
+    }
+
+    @Override
     public List<Map<String, Object>> players() {
         return onServerThread(this::readPlayers);
     }

@@ -140,6 +140,13 @@ def fetch_chat_pending(step: str, wait: float = 0.8) -> dict[str, Any]:
     return result
 
 
+def fetch_ui_state(step: str, wait: float = 1.0) -> dict[str, Any]:
+    result = http_request("GET", "/ui/state")
+    record(step, result)
+    time.sleep(wait)
+    return result
+
+
 def flush_chat_pending(step: str, reason: str = "script", wait: float = 0.8) -> dict[str, Any]:
     result = http_request("POST", "/chat/flush", {"reason": reason})
     record(step, result)
@@ -407,6 +414,10 @@ def main() -> int:
             "watchOtherPlayers": True,
             "ignoreSelf": False,
             "includeSystemMessages": True,
+            "captureActionbar": True,
+            "captureTitles": True,
+            "captureToasts": False,
+            "captureLocalChat": True,
             "replyPrefix": "[AI-TEST]",
             "replyStyle": "PREFIX",
             "filterMode": "ALL",
@@ -419,6 +430,20 @@ def main() -> int:
         })
         run_command("chat-system-check", "list", wait=1.0)
         system_messages = fetch_chat_messages("chat-messages-after-system")
+
+        run_command("ui-actionbar", 'title @s actionbar {"text":"REGRESSION_ACTIONBAR"}', wait=1.0)
+        run_command("ui-title", 'title @s title {"text":"REGRESSION_TITLE"}', wait=1.0)
+        run_command("ui-subtitle", 'title @s subtitle {"text":"REGRESSION_SUBTITLE"}', wait=1.0)
+        ui_state = fetch_ui_state("ui-state-after-titles")
+        ui_json = ui_state.get("json") if isinstance(ui_state.get("json"), dict) else {}
+        record("ui-overlay-check", {
+            "status": 200,
+            "actionbar": ui_json.get("actionbar"),
+            "title": ui_json.get("title"),
+            "subtitle": ui_json.get("subtitle"),
+            "local_chat_count": len(ui_json.get("localChat", [])),
+            "toast_count": len(ui_json.get("toasts", []))
+        })
 
         reply = run_chat_reply("chat-reply", {
             "message": "mcbridge remaster reply",
