@@ -8,10 +8,11 @@ import java.util.List;
 import org.apache.commons.lang3.tuple.Pair;
 
 /**
- * Shared configuration for the local plugin/mod bridge and in-game agent.
+ * Shared configuration for the local plugin/mod bridge.
  *
- * <p>The bridge embeds a small HTTP service inside the Minecraft process. It does not
- * ship a web page or modify an HTML client; an external plugin calls the JSON endpoints.</p>
+ * <p>The remaster keeps only a JSON HTTP bridge. There is no bundled web page, embedded
+ * browser, HUD screen or MCEF dependency. External AOH plugins read chat history and
+ * call bridge actions over the local loopback/LAN service.</p>
  */
 public final class BridgeConfig {
 
@@ -32,18 +33,20 @@ public final class BridgeConfig {
         }
     }
 
-    public enum WebViewLayout {
-        /** Browser fills the whole game window. */
-        FULL,
-        /** Browser occupies a right-hand panel; the game remains visible on the left. */
-        PANEL
+    public enum ReplyStyle {
+        /** Render replies as {@code [prefix] message}. */
+        PREFIX,
+        /** Render replies as {@code [prefix] target: message}. */
+        PREFIX_AND_TARGET
     }
 
-    public enum OverlayAnchor {
-        TOP_LEFT,
-        TOP_RIGHT,
-        BOTTOM_LEFT,
-        BOTTOM_RIGHT
+    public enum PlayerFilterMode {
+        /** Capture every visible player message. */
+        ALL,
+        /** Capture only players listed in {@link #filteredPlayers}. */
+        WHITELIST,
+        /** Capture every player except those listed in {@link #filteredPlayers}. */
+        BLACKLIST
     }
 
     public final ModConfigSpec.BooleanValue enabled;
@@ -54,14 +57,9 @@ public final class BridgeConfig {
     public final ModConfigSpec.IntValue maxBodyKb;
 
     public final ModConfigSpec.BooleanValue agentEnabled;
-    public final ModConfigSpec.BooleanValue overlayVisible;
     public final ModConfigSpec.BooleanValue hostAccessEnabled;
     public final ModConfigSpec.BooleanValue gameActionEnabled;
     public final ModConfigSpec.ConfigValue<List<? extends String>> disabledTools;
-    public final ModConfigSpec.EnumValue<OverlayAnchor> overlayAnchor;
-    public final ModConfigSpec.IntValue overlayOffsetX;
-    public final ModConfigSpec.IntValue overlayOffsetY;
-    public final ModConfigSpec.BooleanValue overlayCollapsed;
     public final ModConfigSpec.ConfigValue<String> workspaceRoot;
     public final ModConfigSpec.EnumValue<AccessMode> fsMode;
     public final ModConfigSpec.EnumValue<CmdPolicyMode> cmdMode;
@@ -75,13 +73,15 @@ public final class BridgeConfig {
     public final ModConfigSpec.ConfigValue<String> agentModel;
     public final ModConfigSpec.DoubleValue agentTemperature;
 
-    public final ModConfigSpec.BooleanValue webviewEnabled;
-    public final ModConfigSpec.ConfigValue<String> webviewUrl;
-    public final ModConfigSpec.EnumValue<WebViewLayout> webviewLayout;
-    public final ModConfigSpec.IntValue webviewPanelWidth;
-    public final ModConfigSpec.BooleanValue webviewTransparent;
-    public final ModConfigSpec.IntValue webviewNarrowThreshold;
-    public final ModConfigSpec.BooleanValue webviewReloadOnReady;
+    public final ModConfigSpec.BooleanValue chatEnabled;
+    public final ModConfigSpec.BooleanValue watchOtherPlayers;
+    public final ModConfigSpec.BooleanValue ignoreSelf;
+    public final ModConfigSpec.BooleanValue includeSystemMessages;
+    public final ModConfigSpec.ConfigValue<String> replyPrefix;
+    public final ModConfigSpec.EnumValue<ReplyStyle> replyStyle;
+    public final ModConfigSpec.EnumValue<PlayerFilterMode> filterMode;
+    public final ModConfigSpec.ConfigValue<List<? extends String>> filteredPlayers;
+    public final ModConfigSpec.IntValue maxHistory;
 
     private BridgeConfig(ModConfigSpec.Builder builder) {
         enabled = builder
@@ -104,11 +104,8 @@ public final class BridgeConfig {
                 .defineInRange("max_body_kb", 64, 8, 1024);
 
         agentEnabled = builder
-                .comment("Enable the in-game AOH-style agent.")
+                .comment("Enable the optional in-game agent runtime used by bridge tools.")
                 .define("agent_enabled", true);
-        overlayVisible = builder
-                .comment("Show the right-half agent HUD overlay by default.")
-                .define("overlay_visible", true);
         hostAccessEnabled = builder
                 .comment("Master switch for real-computer access. When enabled, file, CMD, query and game-action tools are available; when disabled, all real-side tools are unavailable.")
                 .define("host_access_enabled", true);
@@ -118,18 +115,6 @@ public final class BridgeConfig {
         disabledTools = builder
                 .comment("Per-tool disabled names. Groups are only visual; each entry controls one tool.")
                 .defineList("disabled_tools", List.of(), value -> value instanceof String);
-        overlayAnchor = builder
-                .comment("HUD overlay anchor corner.")
-                .defineEnum("overlay_anchor", OverlayAnchor.TOP_RIGHT);
-        overlayOffsetX = builder
-                .comment("Horizontal offset in pixels from the HUD anchor.")
-                .defineInRange("overlay_offset_x", 8, 0, 4096);
-        overlayOffsetY = builder
-                .comment("Vertical offset in pixels from the HUD anchor.")
-                .defineInRange("overlay_offset_y", 8, 0, 4096);
-        overlayCollapsed = builder
-                .comment("Collapse the HUD overlay to its title bar.")
-                .define("overlay_collapsed", false);
         workspaceRoot = builder
                 .comment("Agent workspace root, relative to the Minecraft directory unless an absolute path is used.")
                 .define("workspace_root", "config/mcbridge/agent-workspace");
@@ -167,27 +152,33 @@ public final class BridgeConfig {
                 .comment("Local fallback sampling temperature.")
                 .defineInRange("agent_temperature", 0.3, 0.0, 2.0);
 
-        webviewEnabled = builder
-                .comment("Enable the in-game embedded webpage view.")
-                .define("webview_enabled", true);
-        webviewUrl = builder
-                .comment("Base URL opened by the in-game browser. Empty or local uses the offline page embedded in this mod; a custom remote URL may still be supplied.")
-                .define("webview_url", "");
-        webviewLayout = builder
-                .comment("Default embedded browser layout: FULL or PANEL.")
-                .defineEnum("webview_layout", WebViewLayout.PANEL);
-        webviewPanelWidth = builder
-                .comment("Panel browser width in pixels; narrow screens fall back to FULL automatically.")
-                .defineInRange("webview_panel_width", 640, 240, 2000);
-        webviewTransparent = builder
-                .comment("Browser background transparency. Keep false for readability unless the page needs it.")
-                .define("webview_transparent", false);
-        webviewNarrowThreshold = builder
-                .comment("Window width below which PANEL layout automatically falls back to FULL.")
-                .defineInRange("webview_narrow_threshold", 768, 320, 2560);
-        webviewReloadOnReady = builder
-                .comment("Reload the mcbridge plugin once after the in-game environment handshake to refresh tools.")
-                .define("webview_reload_on_ready", true);
+        chatEnabled = builder
+                .comment("Capture chat messages for the external AOH plugin.")
+                .define("chat_enabled", true);
+        watchOtherPlayers = builder
+                .comment("Expose messages sent by other players. When false, only local/system context is captured according to the other chat options.")
+                .define("watch_other_players", true);
+        ignoreSelf = builder
+                .comment("Do not store messages sent by the local player on the client side.")
+                .define("ignore_self", true);
+        includeSystemMessages = builder
+                .comment("Include system/overlay messages. Most plugin workflows should leave this off.")
+                .define("include_system_messages", false);
+        replyPrefix = builder
+                .comment("Prefix added to AI replies so players can distinguish AI messages from player messages.")
+                .define("reply_prefix", "[AI]");
+        replyStyle = builder
+                .comment("Reply formatting: PREFIX = [AI] message; PREFIX_AND_TARGET = [AI] target: message.")
+                .defineEnum("reply_style", ReplyStyle.PREFIX);
+        filterMode = builder
+                .comment("Player message filter: ALL, WHITELIST, BLACKLIST.")
+                .defineEnum("chat_filter_mode", PlayerFilterMode.ALL);
+        filteredPlayers = builder
+                .comment("Player names used by WHITELIST or BLACKLIST filtering. Names are compared case-insensitively.")
+                .defineList("filtered_players", List.of(), value -> value instanceof String);
+        maxHistory = builder
+                .comment("Maximum retained chat messages. Older messages are discarded.")
+                .defineInRange("chat_max_history", 200, 10, 2000);
     }
 
     public static final ModConfigSpec SPEC;
@@ -202,7 +193,7 @@ public final class BridgeConfig {
     public static List<String> toolList() {
         return List.of(
                 "health", "info", "state", "players", "screenshot",
-                "chat", "command", "look", "jump", "attack", "break_block", "use", "hotbar_slot",
+                "chat", "chat_reply", "command", "look", "jump", "attack", "break_block", "use", "hotbar_slot",
                 "nearby_entities", "block_at"
         );
     }

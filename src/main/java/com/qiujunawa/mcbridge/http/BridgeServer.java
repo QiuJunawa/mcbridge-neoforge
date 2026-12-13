@@ -2,16 +2,23 @@ package com.qiujunawa.mcbridge.http;
 
 import com.qiujunawa.mcbridge.McBridge;
 import com.qiujunawa.mcbridge.agent.AgentRuntime;
+import com.qiujunawa.mcbridge.chat.ChatHistory;
 import com.qiujunawa.mcbridge.config.BridgeConfig;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executors;
@@ -22,7 +29,7 @@ import com.qiujunawa.mcbridge.http.BridgePluginRegistry.Principal;
  * Embedded local HTTP bridge.
  *
  * <p>This class exposes the game to an external plugin or AI client over loopback or LAN.
- * It also serves the bundled offline UI and local plugin library; authenticated actions still use JSON endpoints.</p>
+ * There is no bundled web page, embedded browser or in-game overlay; callers use JSON endpoints.</p>
  */
 public final class BridgeServer {
 
@@ -67,6 +74,11 @@ public final class BridgeServer {
         BridgePairing.clearAll();
     }
 
+    public static synchronized void restart() {
+        stop();
+        start();
+    }
+
     private static void handle(HttpExchange exchange) throws IOException {
         try {
             applyCors(exchange);
@@ -76,9 +88,6 @@ public final class BridgeServer {
                 return;
             }
             String path = exchange.getRequestURI().getPath();
-            if (StaticWebResources.serve(exchange, path)) {
-                return;
-            }
             if ("/auth/start".equals(path) || "/auth/verify".equals(path)) {
                 handlePairing(exchange, path);
                 return;
@@ -94,12 +103,17 @@ public final class BridgeServer {
             switch (path) {
                 case "/health" -> sendJson(exchange, 200, Map.of("ok", true, "status", "up"));
                 case "/info" -> sendJson(exchange, 200, info(api, principal));
+                case "/bridge/connection" -> handleConnection(exchange, api, principal);
                 case "/state" -> sendJson(exchange, 200, api.state());
                 case "/players" -> sendJson(exchange, 200, Map.of("players", api.players()));
                 case "/screenshot" -> handleScreenshot(exchange, api);
                 case "/action" -> handleAction(exchange, api, principal);
                 case "/plugins" -> sendJson(exchange, 200, Map.of("plugins", BridgePluginRegistry.summaries()));
                 case "/plugins/register" -> handleRegister(exchange);
+                case "/chat/messages" -> handleChatMessages(exchange);
+                case "/chat/config" -> handleChatConfig(exchange, api, principal);
+                case "/chat/reply" -> handleChatReply(exchange, api, principal);
+                case "/chat/clear" -> handleChatClear(exchange, principal);
                 case "/agent/status" -> sendJson(exchange, 200, AgentRuntime.get().status());
                 case "/agent/run" -> handleAgentRun(exchange);
                 case "/agent/environment" -> handleEnvironment(exchange, api);
@@ -127,14 +141,280 @@ public final class BridgeServer {
         out.put("bind_mode", BridgeConfig.CONFIG.bindMode.get().name());
         out.put("port", BridgeConfig.CONFIG.port.get());
         out.put("tools", List.copyOf(BridgeConfig.toolList()));
-        out.put("caller", Map.of(
+        out.put("caller", caller(principal));
+        return out;
+    }
+
+    private static Map<String, Object> caller(Principal principal) {
+        return Map.of(
                 "id", principal.id(),
                 "source", principal.source(),
                 "global", principal.global(),
                 "trusted", principal.trusted(),
                 "capabilities", List.copyOf(principal.capabilities())
-        ));
+        );
+    }
+
+    private static Map<String, Object> connectionSnapshot(BridgeApi api, Principal principal) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("enabled", BridgeConfig.CONFIG.enabled.get());
+        out.put("bindMode", BridgeConfig.CONFIG.bindMode.get().name());
+        out.put("host", BridgeConfig.CONFIG.bindMode.get().host());
+        out.put("port", BridgeConfig.CONFIG.port.get());
+        out.put("allowCors", BridgeConfig.CONFIG.allowCors.get());
+        out.put("tokenConfigured", !BridgeConfig.CONFIG.token.get().isBlank());
+        out.put("lanAddresses", lanAddresses());
+        out.put("side", api.side());
+        out.put("available", api.available());
+        out.put("version", McBridge.MOD_VERSION);
+        out.put("caller", caller(principal));
         return out;
+    }
+
+    private static void handleConnection(HttpExchange exchange, BridgeApi api, Principal principal) throws IOException {
+        if ("GET".equals(exchange.getRequestMethod())) {
+            sendJson(exchange, 200, connectionSnapshot(api, principal));
+            return;
+        }
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use GET or POST for /bridge/connection.");
+            return;
+        }
+        if (!principal.global()) {
+            sendError(exchange, 403, "Only the loopback or master token can change bridge binding.");
+            return;
+        }
+
+        Map<String, Object> body = readJsonBody(exchange);
+        applyConnection(body);
+        restart();
+        sendJson(exchange, 200, connectionSnapshot(api, principal));
+    }
+
+    private static void applyConnection(Map<String, Object> body) {
+        if (body.containsKey("bindMode")) {
+            String raw = Json.asString(body.get("bindMode"), "").trim();
+            try {
+                BridgeConfig.CONFIG.bindMode.set(BridgeConfig.BindMode.valueOf(raw.toUpperCase(Locale.ROOT)));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Unknown bind mode: " + raw);
+            }
+        }
+        if (body.containsKey("port")) {
+            int port = Json.asInt(body.get("port"), BridgeConfig.CONFIG.port.get());
+            if (port < 1 || port > 65535) {
+                throw new IllegalArgumentException("Port must be between 1 and 65535.");
+            }
+            BridgeConfig.CONFIG.port.set(port);
+        }
+        if (body.containsKey("token")) {
+            BridgeConfig.CONFIG.token.set(Json.asString(body.get("token"), "").trim());
+        }
+        if (body.containsKey("allowCors")) {
+            BridgeConfig.CONFIG.allowCors.set(Json.asBool(body.get("allowCors"), BridgeConfig.CONFIG.allowCors.get()));
+        }
+        BridgeConfig.SPEC.save();
+    }
+
+    private static void handleChatMessages(HttpExchange exchange) throws IOException {
+        if (!"GET".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use GET for /chat/messages.");
+            return;
+        }
+        long since = Json.asInt(queryParam(exchange, "since"), 0);
+        int limit = Json.asInt(queryParam(exchange, "limit"), 200);
+        List<Map<String, Object>> messages = ChatHistory.get().recent(since, limit);
+        sendJson(exchange, 200, Map.of(
+                "ok", true,
+                "messages", messages,
+                "count", messages.size(),
+                "latestId", ChatHistory.get().latestId()
+        ));
+    }
+
+    private static void handleChatConfig(HttpExchange exchange, BridgeApi api, Principal principal) throws IOException {
+        if ("GET".equals(exchange.getRequestMethod())) {
+            sendJson(exchange, 200, ChatHistory.get().snapshot());
+            return;
+        }
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use GET or POST for /chat/config.");
+            return;
+        }
+        if (!principal.global()) {
+            sendError(exchange, 403, "Only the loopback or master token can change chat behavior.");
+            return;
+        }
+
+        Map<String, Object> body = readJsonBody(exchange);
+        applyChatConfig(body);
+        BridgeConfig.SPEC.save();
+        sendJson(exchange, 200, ChatHistory.get().snapshot());
+    }
+
+    private static void applyChatConfig(Map<String, Object> body) {
+        if (body.containsKey("chatEnabled")) {
+            BridgeConfig.CONFIG.chatEnabled.set(Json.asBool(body.get("chatEnabled"), BridgeConfig.CONFIG.chatEnabled.get()));
+        }
+        if (body.containsKey("watchOtherPlayers")) {
+            BridgeConfig.CONFIG.watchOtherPlayers.set(Json.asBool(body.get("watchOtherPlayers"), BridgeConfig.CONFIG.watchOtherPlayers.get()));
+        }
+        if (body.containsKey("ignoreSelf")) {
+            BridgeConfig.CONFIG.ignoreSelf.set(Json.asBool(body.get("ignoreSelf"), BridgeConfig.CONFIG.ignoreSelf.get()));
+        }
+        if (body.containsKey("includeSystemMessages")) {
+            BridgeConfig.CONFIG.includeSystemMessages.set(Json.asBool(body.get("includeSystemMessages"), BridgeConfig.CONFIG.includeSystemMessages.get()));
+        }
+        if (body.containsKey("replyPrefix")) {
+            BridgeConfig.CONFIG.replyPrefix.set(cleanReplyPrefix(Json.asString(body.get("replyPrefix"), BridgeConfig.CONFIG.replyPrefix.get())));
+        }
+        if (body.containsKey("replyStyle")) {
+            String raw = Json.asString(body.get("replyStyle"), BridgeConfig.CONFIG.replyStyle.get().name()).trim();
+            try {
+                BridgeConfig.CONFIG.replyStyle.set(BridgeConfig.ReplyStyle.valueOf(raw.toUpperCase(Locale.ROOT)));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Unknown reply style: " + raw);
+            }
+        }
+        if (body.containsKey("filterMode")) {
+            String raw = Json.asString(body.get("filterMode"), BridgeConfig.CONFIG.filterMode.get().name()).trim();
+            try {
+                BridgeConfig.CONFIG.filterMode.set(BridgeConfig.PlayerFilterMode.valueOf(raw.toUpperCase(Locale.ROOT)));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Unknown chat filter mode: " + raw);
+            }
+        }
+        if (body.get("filteredPlayers") instanceof List<?> players) {
+            List<String> normalized = new ArrayList<>();
+            for (Object item : players) {
+                String name = Json.asString(item, "").trim();
+                if (!name.isEmpty() && !normalized.contains(name)) {
+                    normalized.add(name);
+                }
+            }
+            BridgeConfig.CONFIG.filteredPlayers.set(normalized);
+        }
+        if (body.containsKey("maxHistory")) {
+            int maxHistory = Json.asInt(body.get("maxHistory"), BridgeConfig.CONFIG.maxHistory.get());
+            if (maxHistory < 10 || maxHistory > 2000) {
+                throw new IllegalArgumentException("maxHistory must be between 10 and 2000.");
+            }
+            BridgeConfig.CONFIG.maxHistory.set(maxHistory);
+        }
+    }
+
+    private static void handleChatReply(HttpExchange exchange, BridgeApi api, Principal principal) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use POST for /chat/reply.");
+            return;
+        }
+        if (!BridgePluginRegistry.allows(principal, "chat_reply")) {
+            sendError(exchange, 403, "Plugin identity is not allowed to send AI replies.");
+            return;
+        }
+
+        Map<String, Object> body = readJsonBody(exchange);
+        String message = Json.asString(body.get("message"), "").trim();
+        if (message.isEmpty()) {
+            sendError(exchange, 400, "chat reply requires non-empty message.");
+            return;
+        }
+        String target = Json.asString(body.get("target"), "").trim();
+        String prefix = cleanReplyPrefix(Json.asString(body.get("prefix"), BridgeConfig.CONFIG.replyPrefix.get()));
+        BridgeConfig.ReplyStyle style = BridgeConfig.CONFIG.replyStyle.get();
+        if (body.containsKey("style")) {
+            String raw = Json.asString(body.get("style"), style.name()).trim();
+            try {
+                style = BridgeConfig.ReplyStyle.valueOf(raw.toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Unknown reply style: " + raw);
+            }
+        }
+
+        String formatted = switch (style) {
+            case PREFIX -> prefix + " " + message;
+            case PREFIX_AND_TARGET -> target.isEmpty()
+                    ? prefix + " " + message
+                    : prefix + " " + target + ": " + message;
+        };
+
+        String action = "client".equals(api.side()) ? "chat" : "say";
+        try {
+            Object result = api.action(action, Map.of(
+                    "message", formatted,
+                    "target", target
+            ));
+            sendJson(exchange, 200, Map.of(
+                    "ok", true,
+                    "side", api.side(),
+                    "action", action,
+                    "prefix", prefix,
+                    "target", target,
+                    "message", formatted,
+                    "result", result
+            ));
+        } catch (IllegalArgumentException e) {
+            sendError(exchange, 400, e.getMessage());
+        } catch (Exception e) {
+            sendError(exchange, 500, e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    private static void handleChatClear(HttpExchange exchange, Principal principal) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use POST for /chat/clear.");
+            return;
+        }
+        if (!principal.global()) {
+            sendError(exchange, 403, "Only the loopback or master token can clear chat history.");
+            return;
+        }
+        ChatHistory.get().clear();
+        sendJson(exchange, 200, Map.of("ok", true, "cleared", true));
+    }
+
+    private static String cleanReplyPrefix(String prefix) {
+        String normalized = prefix == null ? "" : prefix.trim().replace('\r', ' ').replace('\n', ' ');
+        if (normalized.length() > 32) {
+            normalized = normalized.substring(0, 32);
+        }
+        return normalized;
+    }
+
+    private static List<String> lanAddresses() {
+        List<InetAddress> addresses = new ArrayList<>();
+        try {
+            Enumeration<NetworkInterface> nics = NetworkInterface.getNetworkInterfaces();
+            while (nics.hasMoreElements()) {
+                NetworkInterface nic = nics.nextElement();
+                if (!nic.isUp() || nic.isLoopback()) {
+                    continue;
+                }
+                Enumeration<InetAddress> inet = nic.getInetAddresses();
+                while (inet.hasMoreElements()) {
+                    InetAddress address = inet.nextElement();
+                    if (!address.isLoopbackAddress()) {
+                        addresses.add(address);
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+            // Return the addresses that were visible before the enumeration failed.
+        }
+        addresses.sort((a, b) -> {
+            boolean aV4 = a instanceof java.net.Inet4Address;
+            boolean bV4 = b instanceof java.net.Inet4Address;
+            if (aV4 != bV4) {
+                return aV4 ? -1 : 1;
+            }
+            return a.getHostAddress().compareTo(b.getHostAddress());
+        });
+        List<String> out = new ArrayList<>();
+        for (InetAddress address : addresses) {
+            out.add(address.getHostAddress());
+        }
+        return Collections.unmodifiableList(out);
     }
 
     private static void handleScreenshot(HttpExchange exchange, BridgeApi api) throws IOException {

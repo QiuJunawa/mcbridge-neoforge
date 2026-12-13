@@ -28,3 +28,4 @@ logs
 __pycache__/
 
 repo
+tools/regression-artifacts/

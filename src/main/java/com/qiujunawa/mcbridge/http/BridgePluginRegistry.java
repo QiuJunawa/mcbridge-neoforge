@@ -84,6 +84,9 @@ public final class BridgePluginRegistry {
         if (READ_ONLY_ACTIONS.contains(action)) {
             return true;
         }
+        if ("chat_reply".equals(action)) {
+            return principal.capabilities().contains("chat") || principal.capabilities().contains("chat_reply");
+        }
         return principal.capabilities().contains(action);
     }
 
