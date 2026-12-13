@@ -1,9 +1,53 @@
 {
   "plugins": [
     {
+      "id": "hello",
+      "name": "Hello 示例",
+      "version": "0.1.0",
+      "description": "最小插件示例：注册一个打招呼工具，演示 defineTool / onUnload 的用法。",
+      "author": "qiujunawa",
+      "tags": ["demo", "入门"],
+      "file": "hello.js",
+      "tools": ["hello_greet"],
+      "homepage": "https://github.com/qiujunawa/AOH_Plugins#hello"
+    },
+    {
+      "id": "demo-overlay",
+      "name": "页面叠加层",
+      "version": "0.1.0",
+      "description": "在页面上画横幅 / 右下角标 / 水印，不拦截鼠标操作。",
+      "author": "qiujunawa",
+      "tags": ["ui", "demo"],
+      "file": "demo-overlay.js",
+      "tools": ["overlay_show", "overlay_hide", "overlay_status"],
+      "homepage": "https://github.com/qiujunawa/AOH_Plugins#demo-overlay"
+    },
+    {
+      "id": "note",
+      "name": "便签标签页",
+      "version": "0.1.0",
+      "description": "在左侧导航栏注入一个「便签」标签页，内容存在 localStorage，AI 可通过工具读写。",
+      "author": "qiujunawa",
+      "tags": ["ui", "note"],
+      "file": "note.js",
+      "tools": ["tab_open", "tab_note"],
+      "homepage": "https://github.com/qiujunawa/AOH_Plugins#note"
+    },
+    {
+      "id": "claw-mode",
+      "name": "Claw模式-demo",
+      "version": "0.0.1",
+      "description": "增加几个新工具用于运行Claw",
+      "author": "qiujunawa",
+      "tags": ["claw"],
+      "file": "claw-mode.js",
+      "tools": ["claw_status", "claw_dispatch"],
+      "homepage": "https://github.com/qiujunawa/AOH_Plugins#claw-mode"
+    },
+    {
       "id": "mcbridge",
       "name": "MC Bridge 桥接",
-      "version": "0.7.0",
+      "version": "0.7.1",
       "description": "通过本地 HTTP/JSON 调用 NeoForge Java 模组桥接：Bridge 连接面板、游戏状态、玩家、截图、动作、逐条/缓冲打包聊天历史捕获、待打包查看与手动打包、带前缀 AI 回复、服务端绑定与局域网连接控制，以及本机文件与跨终端命令工具。",
       "author": "qiujunawa",
       "tags": ["minecraft", "neoforge", "bridge", "agent", "offline", "chat"],
