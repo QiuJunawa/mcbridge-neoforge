@@ -108,6 +108,10 @@ public final class BridgeServer {
                 case "/ui/state" -> sendJson(exchange, 200, api.overlayState());
                 case "/players" -> sendJson(exchange, 200, Map.of("players", api.players()));
                 case "/screenshot" -> handleScreenshot(exchange, api);
+                case "/frame" -> handleFrame(exchange, api);
+                case "/input/key" -> handleInputAction(exchange, api, principal, "input_key");
+                case "/input/type" -> handleInputAction(exchange, api, principal, "input_type");
+                case "/remote/config" -> handleRemoteConfig(exchange);
                 case "/action" -> handleAction(exchange, api, principal);
                 case "/plugins" -> sendJson(exchange, 200, Map.of("plugins", BridgePluginRegistry.summaries()));
                 case "/plugins/register" -> handleRegister(exchange);
@@ -491,6 +495,118 @@ public final class BridgeServer {
         }
         exchange.getResponseHeaders().set("Content-Type", "image/png");
         sendBytes(exchange, 200, screenshot.get());
+    }
+
+    private static void handleFrame(HttpExchange exchange, BridgeApi api) throws IOException {
+        Map<String, Object> args = new LinkedHashMap<>();
+        try {
+            String scale = queryParam(exchange, "scale");
+            String quality = queryParam(exchange, "quality");
+            String format = queryParam(exchange, "format");
+            if (scale != null) {
+                args.put("scale", Double.parseDouble(scale));
+            }
+            if (quality != null) {
+                args.put("quality", Double.parseDouble(quality));
+            }
+            if (format != null) {
+                args.put("format", format);
+            }
+        } catch (NumberFormatException e) {
+            sendError(exchange, 400, "Invalid frame numeric parameter: " + e.getMessage());
+            return;
+        }
+        Optional<byte[]> frame = api.frame(args);
+        if (frame.isEmpty()) {
+            sendError(exchange, 501, "Frame capture is not available on this side.");
+            return;
+        }
+        String format = String.valueOf(args.getOrDefault("format", "jpeg")).toLowerCase(Locale.ROOT);
+        String contentType = "png".equals(format) ? "image/png" : "image/jpeg";
+        exchange.getResponseHeaders().set("Content-Type", contentType);
+        sendBytes(exchange, 200, frame.get());
+    }
+
+    private static void handleInputAction(HttpExchange exchange, BridgeApi api, Principal principal, String action) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use POST for input injection.");
+            return;
+        }
+        Map<String, Object> body;
+        try {
+            body = readJsonBody(exchange);
+        } catch (IllegalArgumentException e) {
+            sendError(exchange, 400, e.getMessage());
+            return;
+        }
+        if (!BridgePluginRegistry.allows(principal, action)) {
+            sendError(exchange, 403, "Plugin identity is not allowed to call action: " + action);
+            return;
+        }
+        try {
+            Object result = api.action(action, body);
+            sendJson(exchange, 200, Map.of("ok", true, "action", action, "result", result));
+        } catch (IllegalArgumentException e) {
+            sendError(exchange, 400, e.getMessage());
+        } catch (Exception e) {
+            sendError(exchange, 500, e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    private static void handleRemoteConfig(HttpExchange exchange) throws IOException {
+        if ("GET".equals(exchange.getRequestMethod())) {
+            sendJson(exchange, 200, remoteConfigSnapshot());
+            return;
+        }
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            sendError(exchange, 405, "Use GET or POST for /remote/config.");
+            return;
+        }
+        Map<String, Object> body;
+        try {
+            body = readJsonBody(exchange);
+            applyRemoteConfig(body);
+        } catch (IllegalArgumentException e) {
+            sendError(exchange, 400, e.getMessage());
+            return;
+        }
+        sendJson(exchange, 200, remoteConfigSnapshot());
+    }
+
+    private static void applyRemoteConfig(Map<String, Object> body) {
+        if (body.containsKey("remoteInputEnabled")) {
+            BridgeConfig.CONFIG.remoteInputEnabled.set(Json.asBool(body.get("remoteInputEnabled"), BridgeConfig.CONFIG.remoteInputEnabled.get()));
+        }
+        if (body.containsKey("framePollIntervalMs")) {
+            int interval = Json.asInt(body.get("framePollIntervalMs"), BridgeConfig.CONFIG.framePollIntervalMs.get());
+            if (interval < 100 || interval > 5000) {
+                throw new IllegalArgumentException("framePollIntervalMs must be between 100 and 5000.");
+            }
+            BridgeConfig.CONFIG.framePollIntervalMs.set(interval);
+        }
+        if (body.containsKey("frameScale")) {
+            double scale = Json.asDouble(body.get("frameScale"), BridgeConfig.CONFIG.frameScale.get());
+            if (scale < 0.25 || scale > 1.0) {
+                throw new IllegalArgumentException("frameScale must be between 0.25 and 1.0.");
+            }
+            BridgeConfig.CONFIG.frameScale.set(scale);
+        }
+        if (body.containsKey("frameJpegQuality")) {
+            double quality = Json.asDouble(body.get("frameJpegQuality"), BridgeConfig.CONFIG.frameJpegQuality.get());
+            if (quality < 0.3 || quality > 0.95) {
+                throw new IllegalArgumentException("frameJpegQuality must be between 0.3 and 0.95.");
+            }
+            BridgeConfig.CONFIG.frameJpegQuality.set(quality);
+        }
+    }
+
+    private static Map<String, Object> remoteConfigSnapshot() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("remoteInputEnabled", BridgeConfig.CONFIG.remoteInputEnabled.get());
+        out.put("framePollIntervalMs", BridgeConfig.CONFIG.framePollIntervalMs.get());
+        out.put("frameScale", BridgeConfig.CONFIG.frameScale.get());
+        out.put("frameJpegQuality", BridgeConfig.CONFIG.frameJpegQuality.get());
+        return out;
     }
 
     private static void handleAction(HttpExchange exchange, BridgeApi api, Principal principal) throws IOException {

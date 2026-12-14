@@ -1,12 +1,17 @@
 package com.qiujunawa.mcbridge.client;
 
 import com.qiujunawa.mcbridge.chat.ClientUiCapture;
+import com.qiujunawa.mcbridge.config.BridgeConfig;
 import com.qiujunawa.mcbridge.http.BridgeApi;
 import com.qiujunawa.mcbridge.http.BridgeServer;
 import com.qiujunawa.mcbridge.http.Json;
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
@@ -28,9 +33,13 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 
+import javax.imageio.IIOImage;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -98,6 +107,8 @@ public final class ClientBridge implements BridgeApi {
             case "hotbar_slot" -> doHotbarSlot(args);
             case "nearby_entities" -> readNearbyEntities(Json.asDouble(args.get("radius"), 16.0));
             case "block_at" -> readBlockAt(args);
+            case "input_key" -> doKey(args);
+            case "input_type" -> doType(args);
             default -> throw new IllegalArgumentException("Unknown action: " + action);
         };
     }
@@ -108,6 +119,14 @@ public final class ClientBridge implements BridgeApi {
             return Optional.empty();
         }
         return Optional.ofNullable(onGameThread(this::readScreenshot));
+    }
+
+    @Override
+    public Optional<byte[]> frame(Map<String, Object> args) {
+        if (!available()) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(onGameThread(() -> readFrame(args)));
     }
 
     private Map<String, Object> readState() {
@@ -430,19 +449,242 @@ public final class ClientBridge implements BridgeApi {
         return Map.of("hotbar_slot", slot);
     }
 
+    private Map<String, Object> doKey(Map<String, Object> args) {
+        if (!BridgeConfig.CONFIG.remoteInputEnabled.get()) {
+            throw new IllegalStateException("Remote input injection is disabled in the bridge config.");
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null) {
+            throw new IllegalStateException("Minecraft instance is unavailable.");
+        }
+        String key = Json.asString(args.get("key"), "").toLowerCase(java.util.Locale.ROOT);
+        String state = Json.asString(args.get("state"), "tap").toLowerCase(java.util.Locale.ROOT);
+        int modifiers = Json.asInt(args.get("modifiers"), 0);
+        if (key.isEmpty()) {
+            throw new IllegalArgumentException("key is required.");
+        }
+
+        KeyMapping mapping = actionMapping(key);
+        if (mapping != null) {
+            if (!BridgeConfig.CONFIG.hostAccessEnabled.get() || !BridgeConfig.CONFIG.gameActionEnabled.get()) {
+                throw new IllegalStateException("Game action input is disabled by host access settings.");
+            }
+            switch (state) {
+                case "down" -> mapping.setDown(true);
+                case "up" -> mapping.setDown(false);
+                default -> KeyMapping.click(mapping.getKey());
+            }
+            return Map.of("key", key, "state", state, "bound", true);
+        }
+
+        Screen screen = mc.screen;
+        int code = resolveKeyCode(key);
+        if (code < 0) {
+            throw new IllegalArgumentException("Unknown key: " + key);
+        }
+        char c = printableChar(key);
+        if (screen != null) {
+            switch (state) {
+                case "down" -> {
+                    screen.keyPressed(code, 0, modifiers);
+                    if (c != 0) {
+                        screen.charTyped(c, modifiers);
+                    }
+                }
+                case "up" -> screen.keyReleased(code, 0, modifiers);
+                default -> {
+                    screen.keyPressed(code, 0, modifiers);
+                    if (c != 0) {
+                        screen.charTyped(c, modifiers);
+                    }
+                    screen.keyReleased(code, 0, modifiers);
+                }
+            }
+        }
+        return Map.of("key", key, "state", state, "bound", false, "screen", screen != null);
+    }
+
+    private Map<String, Object> doType(Map<String, Object> args) {
+        if (!BridgeConfig.CONFIG.remoteInputEnabled.get()) {
+            throw new IllegalStateException("Remote input injection is disabled in the bridge config.");
+        }
+        Minecraft mc = Minecraft.getInstance();
+        Screen screen = mc.screen;
+        if (screen == null) {
+            throw new IllegalStateException("No focused screen to type into.");
+        }
+        String text = Json.asString(args.get("text"), "");
+        int typed = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\n' || c == '\r') {
+                screen.keyPressed(257, 0, 0);
+                screen.keyReleased(257, 0, 0);
+            } else {
+                screen.charTyped(c, 0);
+                typed++;
+            }
+        }
+        return Map.of("typed", typed, "text", text);
+    }
+
+    private KeyMapping actionMapping(String name) {
+        Options options = Minecraft.getInstance().options;
+        return switch (name) {
+            case "forward" -> options.keyUp;
+            case "back" -> options.keyDown;
+            case "left" -> options.keyLeft;
+            case "right" -> options.keyRight;
+            case "jump" -> options.keyJump;
+            case "sneak" -> options.keyShift;
+            case "sprint" -> options.keySprint;
+            case "attack" -> options.keyAttack;
+            case "use" -> options.keyUse;
+            case "inventory" -> options.keyInventory;
+            case "drop" -> options.keyDrop;
+            case "chat" -> options.keyChat;
+            case "command" -> options.keyCommand;
+            case "pick_item" -> options.keyPickItem;
+            case "swap_offhand" -> options.keySwapOffhand;
+            case "player_list" -> options.keyPlayerList;
+            case "toggle_perspective" -> options.keyTogglePerspective;
+            case "fullscreen" -> options.keyFullscreen;
+            default -> null;
+        };
+    }
+
+    private int resolveKeyCode(String key) {
+        int mapped = glfwKeyCode(key);
+        if (mapped >= 0) {
+            return mapped;
+        }
+        if (key.length() == 1) {
+            char c = key.charAt(0);
+            if (c >= 'a' && c <= 'z') {
+                return 65 + (c - 'a');
+            }
+            if (c >= 'A' && c <= 'Z') {
+                return 65 + (c - 'A');
+            }
+            if (c >= '0' && c <= '9') {
+                return 48 + (c - '0');
+            }
+        }
+        return -1;
+    }
+
+    private char printableChar(String key) {
+        if (key.length() == 1) {
+            char c = key.charAt(0);
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                return c;
+            }
+            if (c >= 'A' && c <= 'Z') {
+                return Character.toLowerCase(c);
+            }
+        }
+        return 0;
+    }
+
+    private int glfwKeyCode(String key) {
+        return switch (key) {
+            case "escape" -> 256;
+            case "tab" -> 258;
+            case "enter" -> 257;
+            case "backspace" -> 259;
+            case "space" -> 32;
+            case "left_shift" -> 340;
+            case "right_shift" -> 344;
+            case "left_ctrl" -> 341;
+            case "right_ctrl" -> 345;
+            case "left_alt" -> 342;
+            case "right_alt" -> 346;
+            case "left" -> 263;
+            case "right" -> 262;
+            case "up" -> 265;
+            case "down" -> 264;
+            case "caps_lock" -> 280;
+            default -> -1;
+        };
+    }
+
     private byte[] readScreenshot() throws IOException {
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.player == null || mc.level == null) {
             throw new IllegalStateException("No client world is loaded.");
         }
         NativeImage image = Screenshot.takeScreenshot(mc.getMainRenderTarget());
-        Path tmp = Files.createTempFile("mcbridge-", ".png");
         try {
-            image.writeToFile(tmp);
-            return Files.readAllBytes(tmp);
+            return image.asByteArray();
         } finally {
-            Files.deleteIfExists(tmp);
             image.close();
+        }
+    }
+
+    private byte[] readFrame(Map<String, Object> args) throws IOException {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null || mc.level == null) {
+            throw new IllegalStateException("No client world is loaded.");
+        }
+        double scale = Json.asDouble(args.get("scale"), BridgeConfig.CONFIG.frameScale.get());
+        scale = Math.max(0.25, Math.min(1.0, scale));
+        double quality = Json.asDouble(args.get("quality"), BridgeConfig.CONFIG.frameJpegQuality.get());
+        quality = Math.max(0.3, Math.min(0.95, quality));
+        String format = Json.asString(args.get("format"), "jpeg").toLowerCase(java.util.Locale.ROOT);
+
+        NativeImage shot = Screenshot.takeScreenshot(mc.getMainRenderTarget());
+        try (shot) {
+            NativeImage scaled = scaleImage(shot, scale);
+            try (scaled) {
+                BufferedImage buffered = toBufferedImage(scaled);
+                if ("png".equals(format)) {
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    ImageIO.write(buffered, "png", out);
+                    return out.toByteArray();
+                }
+                return encodeJpeg(buffered, quality);
+            }
+        }
+    }
+
+    private NativeImage scaleImage(NativeImage src, double scale) {
+        int width = Math.max(1, (int) Math.round(src.getWidth() * scale));
+        int height = Math.max(1, (int) Math.round(src.getHeight() * scale));
+        NativeImage out = new NativeImage(width, height, true);
+        for (int y = 0; y < height; y++) {
+            int sy = Math.min(src.getHeight() - 1, (int) (y * src.getHeight() / (double) height));
+            for (int x = 0; x < width; x++) {
+                int sx = Math.min(src.getWidth() - 1, (int) (x * src.getWidth() / (double) width));
+                out.setPixelRGBA(x, y, src.getPixelRGBA(sx, sy));
+            }
+        }
+        return out;
+    }
+
+    private BufferedImage toBufferedImage(NativeImage image) {
+        int width = image.getWidth();
+        int height = image.getHeight();
+        BufferedImage buffered = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                buffered.setRGB(x, y, image.getPixelRGBA(x, y));
+            }
+        }
+        return buffered;
+    }
+
+    private byte[] encodeJpeg(BufferedImage image, double quality) throws IOException {
+        ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();
+        try {
+            ImageWriteParam param = writer.getDefaultWriteParam();
+            param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+            param.setCompressionQuality((float) quality);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            writer.setOutput(ImageIO.createImageOutputStream(out));
+            writer.write(null, new IIOImage(image, null, null), param);
+            return out.toByteArray();
+        } finally {
+            writer.dispose();
         }
     }
 

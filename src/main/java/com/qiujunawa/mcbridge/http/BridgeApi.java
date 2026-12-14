@@ -32,4 +32,9 @@ public interface BridgeApi {
 
     /** Client screenshot as PNG bytes, when this side can capture the framebuffer. */
     Optional<byte[]> screenshot();
+
+    /** Client preview frame with scale/quality/format options, when this side can capture the framebuffer. */
+    default Optional<byte[]> frame(Map<String, Object> args) {
+        return Optional.empty();
+    }
 }

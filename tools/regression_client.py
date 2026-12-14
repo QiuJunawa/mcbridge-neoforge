@@ -80,8 +80,8 @@ def http_request(method: str, path: str, body: dict[str, Any] | None = None, tim
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read()
             content_type = response.headers.get("Content-Type", "")
-            if content_type.startswith("image/png"):
-                return {"status": response.status, "bytes": raw}
+            if content_type.startswith("image/"):
+                return {"status": response.status, "bytes": raw, "content_type": content_type}
             try:
                 return {"status": response.status, "json": json.loads(raw.decode("utf-8"))}
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -143,6 +143,32 @@ def fetch_chat_pending(step: str, wait: float = 0.8) -> dict[str, Any]:
 def fetch_ui_state(step: str, wait: float = 1.0) -> dict[str, Any]:
     result = http_request("GET", "/ui/state")
     record(step, result)
+    time.sleep(wait)
+    return result
+
+
+def fetch_remote_config(step: str, wait: float = 0.8) -> dict[str, Any]:
+    result = http_request("GET", "/remote/config")
+    record(step, result)
+    time.sleep(wait)
+    return result
+
+
+def run_remote_config(step: str, body: dict[str, Any], wait: float = 0.8) -> dict[str, Any]:
+    result = http_request("POST", "/remote/config", body)
+    record(step, result)
+    time.sleep(wait)
+    return result
+
+
+def fetch_frame(step: str, wait: float = 0.8) -> dict[str, Any]:
+    result = http_request("GET", "/frame?scale=0.5&quality=0.7&format=jpeg", timeout=20)
+    record(step, {
+        "status": result.get("status"),
+        "content_type": result.get("content_type"),
+        "bytes": len(result.get("bytes", b"")),
+        "error": result.get("error"),
+    })
     time.sleep(wait)
     return result
 
@@ -444,6 +470,18 @@ def main() -> int:
             "local_chat_count": len(ui_json.get("localChat", [])),
             "toast_count": len(ui_json.get("toasts", []))
         })
+
+        fetch_remote_config("remote-config-default")
+        run_remote_config("remote-config-save", {
+            "remoteInputEnabled": True,
+            "framePollIntervalMs": 500,
+            "frameScale": 0.5,
+            "frameJpegQuality": 0.7,
+        })
+        fetch_frame("frame-jpeg-preview")
+        key_test = http_request("POST", "/input/key", {"key": "escape", "state": "tap"})
+        record("remote-key-escape-tap", {"status": key_test.get("status"), "error": key_test.get("error")})
+        run_remote_config("remote-config-disable", {"remoteInputEnabled": False})
 
         reply = run_chat_reply("chat-reply", {
             "message": "mcbridge remaster reply",
