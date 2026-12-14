@@ -173,6 +173,49 @@ def fetch_frame(step: str, wait: float = 0.8) -> dict[str, Any]:
     return result
 
 
+def run_mouse(step: str, button: int, state: str = "tap", wait: float = 0.6) -> dict[str, Any]:
+    result = http_request("POST", "/input/mouse", {"button": button, "state": state})
+    record(step, {"status": result.get("status"), "error": result.get("error")})
+    time.sleep(wait)
+    return result
+
+
+def run_look(step: str, dx: float, dy: float, wait: float = 0.6) -> dict[str, Any]:
+    result = http_request("POST", "/input/look", {"dx": dx, "dy": dy})
+    record(step, {"status": result.get("status"), "error": result.get("error")})
+    time.sleep(wait)
+    return result
+
+
+def probe_ws(step: str) -> dict[str, Any]:
+    """Verify the WebSocket handshake upgrades and authenticates; do not stream frames."""
+    import http.client
+    parsed = urllib.request.urlparse(BASE)
+    conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=10)
+    try:
+        conn.request("GET", "/ws", headers={
+            "Connection": "Upgrade",
+            "Upgrade": "websocket",
+            "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+            "Sec-WebSocket-Version": "13",
+        })
+        resp = conn.getresponse()
+        body = resp.read(64)
+        record(step, {
+            "status": resp.status,
+            "upgrade": resp.getheader("Upgrade"),
+            "accepted": resp.getheader("Sec-WebSocket-Accept") is not None,
+            "bytes": len(body),
+        })
+        return {"status": resp.status}
+    except (OSError, TimeoutError) as exc:
+        record(step, {"status": None, "error": f"{type(exc).__name__}: {exc}"})
+        return {"status": None}
+    finally:
+        conn.close()
+
+
+
 def flush_chat_pending(step: str, reason: str = "script", wait: float = 0.8) -> dict[str, Any]:
     result = http_request("POST", "/chat/flush", {"reason": reason})
     record(step, result)
@@ -481,6 +524,9 @@ def main() -> int:
         fetch_frame("frame-jpeg-preview")
         key_test = http_request("POST", "/input/key", {"key": "escape", "state": "tap"})
         record("remote-key-escape-tap", {"status": key_test.get("status"), "error": key_test.get("error")})
+        run_mouse("remote-mouse-left-tap", 0, "tap")
+        run_look("remote-look-delta", 2.0, 1.0)
+        probe_ws("ws-upgrade")
         run_remote_config("remote-config-disable", {"remoteInputEnabled": False})
 
         reply = run_chat_reply("chat-reply", {

@@ -251,7 +251,7 @@ public final class BridgeConfig {
         return List.of(
                 "health", "info", "state", "players", "screenshot",
                 "chat", "chat_reply", "chat_pending", "chat_flush", "command", "look", "jump", "attack", "break_block", "use", "hotbar_slot",
-                "nearby_entities", "block_at", "frame", "input_key", "input_type"
+                "nearby_entities", "block_at", "frame", "input_key", "input_type", "input_mouse", "input_look"
         );
     }
 }

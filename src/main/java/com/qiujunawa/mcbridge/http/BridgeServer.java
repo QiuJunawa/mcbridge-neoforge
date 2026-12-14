@@ -67,6 +67,7 @@ public final class BridgeServer {
     }
 
     public static synchronized void stop() {
+        BridgeWebSocket.shutdown();
         if (server != null) {
             server.stop(0);
             server = null;
@@ -111,6 +112,9 @@ public final class BridgeServer {
                 case "/frame" -> handleFrame(exchange, api);
                 case "/input/key" -> handleInputAction(exchange, api, principal, "input_key");
                 case "/input/type" -> handleInputAction(exchange, api, principal, "input_type");
+                case "/input/mouse" -> handleInputAction(exchange, api, principal, "input_mouse");
+                case "/input/look" -> handleInputAction(exchange, api, principal, "input_look");
+                case "/ws" -> BridgeWebSocket.handleUpgrade(exchange, api);
                 case "/remote/config" -> handleRemoteConfig(exchange);
                 case "/action" -> handleAction(exchange, api, principal);
                 case "/plugins" -> sendJson(exchange, 200, Map.of("plugins", BridgePluginRegistry.summaries()));
@@ -865,7 +869,7 @@ public final class BridgeServer {
         sendBytes(exchange, status, bytes);
     }
 
-    private static void sendError(HttpExchange exchange, int status, String message) throws IOException {
+    static void sendError(HttpExchange exchange, int status, String message) throws IOException {
         sendJson(exchange, status, Map.of("ok", false, "error", message == null ? "" : message));
     }
 

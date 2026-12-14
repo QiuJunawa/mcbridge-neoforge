@@ -32,6 +32,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
+import net.neoforged.neoforge.client.ClientHooks;
 
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
@@ -107,8 +108,10 @@ public final class ClientBridge implements BridgeApi {
             case "hotbar_slot" -> doHotbarSlot(args);
             case "nearby_entities" -> readNearbyEntities(Json.asDouble(args.get("radius"), 16.0));
             case "block_at" -> readBlockAt(args);
-            case "input_key" -> doKey(args);
-            case "input_type" -> doType(args);
+            case "input_key" -> onGameThread(() -> doKey(args));
+            case "input_type" -> onGameThread(() -> doType(args));
+            case "input_mouse" -> onGameThread(() -> doMouse(args));
+            case "input_look" -> onGameThread(() -> doLookDelta(args));
             default -> throw new IllegalArgumentException("Unknown action: " + action);
         };
     }
@@ -449,6 +452,9 @@ public final class ClientBridge implements BridgeApi {
         return Map.of("hotbar_slot", slot);
     }
 
+    private static final int GLFW_PRESS = 1;
+    private static final int GLFW_RELEASE = 0;
+
     private Map<String, Object> doKey(Map<String, Object> args) {
         if (!BridgeConfig.CONFIG.remoteInputEnabled.get()) {
             throw new IllegalStateException("Remote input injection is disabled in the bridge config.");
@@ -463,45 +469,79 @@ public final class ClientBridge implements BridgeApi {
         if (key.isEmpty()) {
             throw new IllegalArgumentException("key is required.");
         }
+        boolean tap = "tap".equals(state);
+        boolean down = "down".equals(state) || tap;
+        boolean up = "up".equals(state) || tap;
 
         KeyMapping mapping = actionMapping(key);
         if (mapping != null) {
             if (!BridgeConfig.CONFIG.hostAccessEnabled.get() || !BridgeConfig.CONFIG.gameActionEnabled.get()) {
                 throw new IllegalStateException("Game action input is disabled by host access settings.");
             }
-            switch (state) {
-                case "down" -> mapping.setDown(true);
-                case "up" -> mapping.setDown(false);
-                default -> KeyMapping.click(mapping.getKey());
+            int glfwKey = mapping.getKey().getValue();
+            if (down) {
+                dispatchKey(glfwKey, 0, GLFW_PRESS, modifiers);
+            }
+            if (up) {
+                dispatchKey(glfwKey, 0, GLFW_RELEASE, modifiers);
             }
             return Map.of("key", key, "state", state, "bound", true);
         }
 
-        Screen screen = mc.screen;
         int code = resolveKeyCode(key);
         if (code < 0) {
             throw new IllegalArgumentException("Unknown key: " + key);
         }
         char c = printableChar(key);
-        if (screen != null) {
-            switch (state) {
-                case "down" -> {
-                    screen.keyPressed(code, 0, modifiers);
-                    if (c != 0) {
-                        screen.charTyped(c, modifiers);
-                    }
-                }
-                case "up" -> screen.keyReleased(code, 0, modifiers);
-                default -> {
-                    screen.keyPressed(code, 0, modifiers);
-                    if (c != 0) {
-                        screen.charTyped(c, modifiers);
-                    }
-                    screen.keyReleased(code, 0, modifiers);
-                }
+        if (down) {
+            dispatchKey(code, 0, GLFW_PRESS, modifiers);
+            Screen screen = mc.screen;
+            if (c != 0 && screen != null) {
+                screen.charTyped(c, modifiers);
             }
         }
-        return Map.of("key", key, "state", state, "bound", false, "screen", screen != null);
+        if (up) {
+            dispatchKey(code, 0, GLFW_RELEASE, modifiers);
+        }
+        return Map.of("key", key, "state", state, "bound", false, "screen", mc.screen != null);
+    }
+
+    private Map<String, Object> doMouse(Map<String, Object> args) {
+        if (!BridgeConfig.CONFIG.remoteInputEnabled.get()) {
+            throw new IllegalStateException("Remote input injection is disabled in the bridge config.");
+        }
+        if (!BridgeConfig.CONFIG.hostAccessEnabled.get() || !BridgeConfig.CONFIG.gameActionEnabled.get()) {
+            throw new IllegalStateException("Game action input is disabled by host access settings.");
+        }
+        int button = Json.asInt(args.get("button"), -1);
+        if (button < 0 || button > 2) {
+            throw new IllegalArgumentException("button must be 0 (left), 1 (right) or 2 (middle).");
+        }
+        String state = Json.asString(args.get("state"), "tap").toLowerCase(java.util.Locale.ROOT);
+        int modifiers = Json.asInt(args.get("modifiers"), 0);
+        boolean tap = "tap".equals(state);
+        boolean down = "down".equals(state) || tap;
+        boolean up = "up".equals(state) || tap;
+        if (down) {
+            dispatchMouseButton(button, GLFW_PRESS, modifiers);
+        }
+        if (up) {
+            dispatchMouseButton(button, GLFW_RELEASE, modifiers);
+        }
+        return Map.of("button", button, "state", state);
+    }
+
+    private Map<String, Object> doLookDelta(Map<String, Object> args) {
+        if (!BridgeConfig.CONFIG.remoteInputEnabled.get()) {
+            throw new IllegalStateException("Remote input injection is disabled in the bridge config.");
+        }
+        double dx = Json.asDouble(args.get("dx"), 0.0);
+        double dy = Json.asDouble(args.get("dy"), 0.0);
+        if (dx == 0.0 && dy == 0.0) {
+            return Map.of("dx", 0.0, "dy", 0.0);
+        }
+        dispatchLook(dx, dy);
+        return Map.of("dx", dx, "dy", dy);
     }
 
     private Map<String, Object> doType(Map<String, Object> args) {
@@ -518,14 +558,41 @@ public final class ClientBridge implements BridgeApi {
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
             if (c == '\n' || c == '\r') {
-                screen.keyPressed(257, 0, 0);
-                screen.keyReleased(257, 0, 0);
+                dispatchKey(257, 0, GLFW_PRESS, 0);
+                dispatchKey(257, 0, GLFW_RELEASE, 0);
             } else {
                 screen.charTyped(c, 0);
                 typed++;
             }
         }
         return Map.of("typed", typed, "text", text);
+    }
+
+    /**
+     * Dispatch a keyboard event through the in-game pipeline: NeoForge input
+     * event first, then vanilla screen/key-mapping distribution. No OS-level
+     * injection is involved.
+     */
+    private void dispatchKey(int glfwKey, int scanCode, int action, int modifiers) {
+        Minecraft mc = Minecraft.getInstance();
+        long window = mc.getWindow().getWindow();
+        ClientHooks.onKeyInput(glfwKey, scanCode, action, modifiers);
+        mc.keyboardHandler.keyPress(window, glfwKey, scanCode, action, modifiers);
+    }
+
+    private void dispatchMouseButton(int button, int action, int modifiers) {
+        Minecraft mc = Minecraft.getInstance();
+        long window = mc.getWindow().getWindow();
+        if (!ClientHooks.onMouseButtonPre(button, action, modifiers)) {
+            mc.mouseHandler.onPress(window, button, action, modifiers);
+        }
+        ClientHooks.onMouseButtonPost(button, action, modifiers);
+    }
+
+    private void dispatchLook(double dx, double dy) {
+        Minecraft mc = Minecraft.getInstance();
+        long window = mc.getWindow().getWindow();
+        mc.mouseHandler.onMove(window, mc.mouseHandler.xpos() + dx, mc.mouseHandler.ypos() + dy);
     }
 
     private KeyMapping actionMapping(String name) {
