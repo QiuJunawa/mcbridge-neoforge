@@ -80,8 +80,8 @@ def http_request(method: str, path: str, body: dict[str, Any] | None = None, tim
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read()
             content_type = response.headers.get("Content-Type", "")
-            if content_type.startswith("image/png"):
-                return {"status": response.status, "bytes": raw}
+            if content_type.startswith("image/"):
+                return {"status": response.status, "content_type": content_type, "bytes": raw}
             try:
                 return {"status": response.status, "json": json.loads(raw.decode("utf-8"))}
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -165,6 +165,46 @@ def analyze_image(image: Image.Image) -> dict[str, Any]:
         "mean_rgb": means,
         "dark_ratio": round(dark, 3),
     }
+
+
+def fetch_frame(step: str, wait: float = 0.8) -> dict[str, Any]:
+    result = http_request("GET", "/frame?scale=0.5&quality=0.7&format=jpeg", timeout=20)
+    record(step, {
+        "status": result.get("status"),
+        "content_type": result.get("content_type"),
+        "bytes": len(result.get("bytes", b"")),
+        "error": result.get("error"),
+    })
+    time.sleep(wait)
+    return result
+
+
+def probe_ws(step: str) -> dict[str, Any]:
+    """Verify the WebSocket handshake upgrades and authenticates; do not stream frames."""
+    import http.client
+    parsed = urllib.request.urlparse(BASE)
+    conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=10)
+    try:
+        conn.request("GET", "/ws", headers={
+            "Connection": "Upgrade",
+            "Upgrade": "websocket",
+            "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+            "Sec-WebSocket-Version": "13",
+        })
+        resp = conn.getresponse()
+        body = resp.read(64)
+        record(step, {
+            "status": resp.status,
+            "upgrade": resp.getheader("Upgrade"),
+            "accepted": resp.getheader("Sec-WebSocket-Accept") is not None,
+            "bytes": len(body),
+        })
+        return {"status": resp.status}
+    except (OSError, TimeoutError) as exc:
+        record(step, {"status": None, "error": f"{type(exc).__name__}: {exc}"})
+        return {"status": None}
+    finally:
+        conn.close()
 
 
 def capture(name: str) -> dict[str, Any]:
@@ -407,6 +447,9 @@ def main() -> int:
         run_command("world-gamerule", "gamerule fallDamage false", wait=1.0)
         time.sleep(2)
         capture("01-world-ready")
+
+        fetch_frame("frame-ready")
+        probe_ws("ws-upgrade")
 
         record("chat-config-default", http_request("GET", "/chat/config"))
         run_chat_config("chat-config-save", {

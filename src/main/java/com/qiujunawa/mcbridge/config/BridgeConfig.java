@@ -98,6 +98,10 @@ public final class BridgeConfig {
     public final ModConfigSpec.BooleanValue chatBatchIncludeSystem;
     public final ModConfigSpec.IntValue chatBatchPendingLimit;
 
+    public final ModConfigSpec.IntValue framePollIntervalMs;
+    public final ModConfigSpec.DoubleValue frameScale;
+    public final ModConfigSpec.DoubleValue frameJpegQuality;
+
     private BridgeConfig(ModConfigSpec.Builder builder) {
         enabled = builder
                 .comment("Enable the local bridge HTTP service.")
@@ -218,6 +222,16 @@ public final class BridgeConfig {
         chatBatchPendingLimit = builder
                 .comment("Maximum pending buffered messages before the oldest pending batch is force flushed.")
                 .defineInRange("chat_batch_pending_limit", 100, 10, 500);
+
+        framePollIntervalMs = builder
+                .comment("Default interval in milliseconds for the frame preview push/poll.")
+                .defineInRange("frame_poll_interval_ms", 500, 100, 5000);
+        frameScale = builder
+                .comment("Default downscale factor for the frame preview, 0.25 to 1.0.")
+                .defineInRange("frame_scale", 0.5, 0.25, 1.0);
+        frameJpegQuality = builder
+                .comment("Default JPEG quality for the frame preview, 0.3 to 0.95.")
+                .defineInRange("frame_jpeg_quality", 0.7, 0.3, 0.95);
     }
 
     public static final ModConfigSpec SPEC;
@@ -233,7 +247,7 @@ public final class BridgeConfig {
         return List.of(
                 "health", "info", "state", "players", "screenshot",
                 "chat", "chat_reply", "chat_pending", "chat_flush", "command", "look", "jump", "attack", "break_block", "use", "hotbar_slot",
-                "nearby_entities", "block_at"
+                "nearby_entities", "block_at", "frame"
         );
     }
 }

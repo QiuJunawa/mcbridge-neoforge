@@ -67,6 +67,7 @@ public final class BridgeServer {
     }
 
     public static synchronized void stop() {
+        BridgeWebSocket.shutdown();
         if (server != null) {
             server.stop(0);
             server = null;
@@ -92,6 +93,10 @@ public final class BridgeServer {
                 handlePairing(exchange, path);
                 return;
             }
+            if ("/ws".equals(path)) {
+                BridgeWebSocket.handleUpgrade(exchange, API.get());
+                return;
+            }
 
             Principal principal = authenticate(exchange);
             if (principal == null) {
@@ -108,6 +113,7 @@ public final class BridgeServer {
                 case "/ui/state" -> sendJson(exchange, 200, api.overlayState());
                 case "/players" -> sendJson(exchange, 200, Map.of("players", api.players()));
                 case "/screenshot" -> handleScreenshot(exchange, api);
+                case "/frame" -> handleFrame(exchange, api);
                 case "/action" -> handleAction(exchange, api, principal);
                 case "/plugins" -> sendJson(exchange, 200, Map.of("plugins", BridgePluginRegistry.summaries()));
                 case "/plugins/register" -> handleRegister(exchange);
@@ -493,6 +499,19 @@ public final class BridgeServer {
         sendBytes(exchange, 200, screenshot.get());
     }
 
+    private static void handleFrame(HttpExchange exchange, BridgeApi api) throws IOException {
+        Map<String, Object> args = "POST".equals(exchange.getRequestMethod())
+                ? readJsonBody(exchange) : Collections.emptyMap();
+        String format = Json.asString(args.get("format"), "jpeg").toLowerCase(java.util.Locale.ROOT);
+        Optional<byte[]> frame = api.frame(args);
+        if (frame.isEmpty()) {
+            sendError(exchange, 501, "Frame is not available on this side.");
+            return;
+        }
+        exchange.getResponseHeaders().set("Content-Type", "image/" + ("png".equals(format) ? "png" : "jpeg"));
+        sendBytes(exchange, 200, frame.get());
+    }
+
     private static void handleAction(HttpExchange exchange, BridgeApi api, Principal principal) throws IOException {
         if (!"POST".equals(exchange.getRequestMethod())) {
             sendError(exchange, 405, "Use POST for /action.");
@@ -749,7 +768,7 @@ public final class BridgeServer {
         sendBytes(exchange, status, bytes);
     }
 
-    private static void sendError(HttpExchange exchange, int status, String message) throws IOException {
+    static void sendError(HttpExchange exchange, int status, String message) throws IOException {
         sendJson(exchange, status, Map.of("ok", false, "error", message == null ? "" : message));
     }
 

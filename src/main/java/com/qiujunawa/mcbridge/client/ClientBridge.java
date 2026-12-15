@@ -1,6 +1,7 @@
 package com.qiujunawa.mcbridge.client;
 
 import com.qiujunawa.mcbridge.chat.ClientUiCapture;
+import com.qiujunawa.mcbridge.config.BridgeConfig;
 import com.qiujunawa.mcbridge.http.BridgeApi;
 import com.qiujunawa.mcbridge.http.BridgeServer;
 import com.qiujunawa.mcbridge.http.Json;
@@ -28,6 +29,12 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 
+import javax.imageio.IIOImage;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -108,6 +115,81 @@ public final class ClientBridge implements BridgeApi {
             return Optional.empty();
         }
         return Optional.ofNullable(onGameThread(this::readScreenshot));
+    }
+
+    @Override
+    public Optional<byte[]> frame(Map<String, Object> args) {
+        if (!available()) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(onGameThread(() -> readFrame(args)));
+    }
+
+    private byte[] readFrame(Map<String, Object> args) throws IOException {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null || mc.level == null) {
+            throw new IllegalStateException("No client world is loaded.");
+        }
+        double scale = Json.asDouble(args.get("scale"), BridgeConfig.CONFIG.frameScale.get());
+        scale = Math.max(0.25, Math.min(1.0, scale));
+        double quality = Json.asDouble(args.get("quality"), BridgeConfig.CONFIG.frameJpegQuality.get());
+        quality = Math.max(0.3, Math.min(0.95, quality));
+        String format = Json.asString(args.get("format"), "jpeg").toLowerCase(java.util.Locale.ROOT);
+
+        NativeImage shot = Screenshot.takeScreenshot(mc.getMainRenderTarget());
+        try (shot) {
+            NativeImage scaled = scaleImage(shot, scale);
+            try (scaled) {
+                BufferedImage buffered = toBufferedImage(scaled);
+                if ("png".equals(format)) {
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    ImageIO.write(buffered, "png", out);
+                    return out.toByteArray();
+                }
+                return encodeJpeg(buffered, quality);
+            }
+        }
+    }
+
+    private NativeImage scaleImage(NativeImage src, double scale) {
+        int width = Math.max(1, (int) Math.round(src.getWidth() * scale));
+        int height = Math.max(1, (int) Math.round(src.getHeight() * scale));
+        NativeImage out = new NativeImage(width, height, true);
+        for (int y = 0; y < height; y++) {
+            int sy = Math.min(src.getHeight() - 1, (int) (y * src.getHeight() / (double) height));
+            for (int x = 0; x < width; x++) {
+                int sx = Math.min(src.getWidth() - 1, (int) (x * src.getWidth() / (double) width));
+                out.setPixelRGBA(x, y, src.getPixelRGBA(sx, sy));
+            }
+        }
+        return out;
+    }
+
+    private BufferedImage toBufferedImage(NativeImage image) {
+        int width = image.getWidth();
+        int height = image.getHeight();
+        BufferedImage buffered = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                buffered.setRGB(x, y, image.getPixelRGBA(x, y));
+            }
+        }
+        return buffered;
+    }
+
+    private byte[] encodeJpeg(BufferedImage image, double quality) throws IOException {
+        ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();
+        try {
+            ImageWriteParam param = writer.getDefaultWriteParam();
+            param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+            param.setCompressionQuality((float) quality);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            writer.setOutput(ImageIO.createImageOutputStream(out));
+            writer.write(null, new IIOImage(image, null, null), param);
+            return out.toByteArray();
+        } finally {
+            writer.dispose();
+        }
     }
 
     private Map<String, Object> readState() {
