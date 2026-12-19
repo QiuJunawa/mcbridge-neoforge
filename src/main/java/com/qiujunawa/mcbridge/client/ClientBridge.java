@@ -171,7 +171,14 @@ public final class ClientBridge implements BridgeApi {
         BufferedImage buffered = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
-                buffered.setRGB(x, y, image.getPixelRGBA(x, y));
+                // NativeImage#getPixelRGBA returns packed ABGR (0xAABBGGRR), while
+                // BufferedImage#setRGB expects ARGB (0xAARRGGBB); reorder the channels.
+                int abgr = image.getPixelRGBA(x, y);
+                int a = (abgr >>> 24) & 0xFF;
+                int r = abgr & 0xFF;
+                int g = (abgr >>> 8) & 0xFF;
+                int b = (abgr >>> 16) & 0xFF;
+                buffered.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
             }
         }
         return buffered;

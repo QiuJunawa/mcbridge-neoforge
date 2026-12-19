@@ -23,7 +23,7 @@ import org.slf4j.Logger;
 public final class McBridge {
 
     public static final String MODID = "mcbridge";
-    public static final String MOD_VERSION = "2.4.0";
+    public static final String MOD_VERSION = "2.4.1";
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public McBridge(IEventBus modEventBus, ModContainer modContainer) {

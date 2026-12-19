@@ -202,6 +202,42 @@ def ws_port() -> int:
     return _WS_PORT
 
 
+def frame_color_check(step: str) -> dict[str, Any]:
+    """Checks that /frame PNG keeps the sky blue (channel order must not be swapped)."""
+    import io
+    result = http_request("GET", "/frame?scale=1.0&quality=0.9&format=png", timeout=20)
+    if result.get("status") != 200:
+        record(step, {"status": result.get("status") or 500, "error": result.get("error")})
+        return {"ok": False}
+    try:
+        img = Image.open(io.BytesIO(result["bytes"])).convert("RGB")
+        ART.mkdir(parents=True, exist_ok=True)
+        (ART / "frame-color.png").write_bytes(result["bytes"])
+        w, h = img.size
+        pix = img.load()
+        rs = gs = bs = n = 0
+        for y in range(0, max(1, h // 5), 4):
+            for x in range(w // 4, (3 * w) // 4, 8):
+                r, g, b = pix[x, y]
+                rs += r
+                gs += g
+                bs += b
+                n += 1
+        avg = [round(rs / n, 1), round(gs / n, 1), round(bs / n, 1)]
+        # Sky must be blue-dominant; swapped R/B would make red dominate instead.
+        ok = avg[2] > avg[0] + 3 and avg[2] >= avg[1]
+        record(step, {
+            "status": 200 if ok else 500,
+            "size": [w, h],
+            "top_avg_rgb": avg,
+            "blue_dominant": ok,
+        })
+        return {"ok": ok, "avg": avg}
+    except Exception as exc:
+        record(step, {"status": 500, "error": f"{type(exc).__name__}: {exc}"})
+        return {"ok": False}
+
+
 def probe_ws(step: str) -> dict[str, Any]:
     """Verify the WebSocket handshake upgrades and authenticates; do not stream frames."""
     import http.client
@@ -662,6 +698,7 @@ def main() -> int:
         capture("01-world-ready")
 
         fetch_frame("frame-ready")
+        frame_color_check("frame-color")
         probe_ws("ws-upgrade")
 
         record("chat-config-default", http_request("GET", "/chat/config"))
