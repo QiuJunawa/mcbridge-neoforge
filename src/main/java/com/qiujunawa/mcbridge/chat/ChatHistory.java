@@ -89,12 +89,41 @@ public final class ChatHistory {
     private final ConcurrentLinkedDeque<Pending> pending = new ConcurrentLinkedDeque<>();
     private final AtomicLong ids = new AtomicLong(0);
     private final AtomicLong batchIds = new AtomicLong(0);
+    private final AtomicLong revision = new AtomicLong(0);
+    private static volatile Runnable changeListener;
 
     private ChatHistory() {
     }
 
     public static ChatHistory get() {
         return INSTANCE;
+    }
+
+    /** Registers a non-blocking listener invoked whenever chat state changes. */
+    public static void setChangeListener(Runnable listener) {
+        changeListener = listener;
+    }
+
+    /** Monotonic revision bumped on every visible mutation (messages, pending, clear, config). */
+    public long revision() {
+        return revision.get();
+    }
+
+    /** Marks the chat state as changed so WebSocket subscribers receive a fresh snapshot. */
+    public void touch() {
+        notifyChanged();
+    }
+
+    private void notifyChanged() {
+        revision.incrementAndGet();
+        Runnable listener = changeListener;
+        if (listener != null) {
+            try {
+                listener.run();
+            } catch (RuntimeException ignored) {
+                // A failing listener must never break chat capture.
+            }
+        }
     }
 
     public Entry record(String side, String sender, String uuid, String message, boolean system, String target, String source) {
@@ -134,6 +163,7 @@ public final class ChatHistory {
                     source == null ? "" : source.trim(),
                     normalizedKind
             ));
+            notifyChanged();
             return null;
         }
 
@@ -241,6 +271,7 @@ public final class ChatHistory {
     public void clear() {
         entries.clear();
         pending.clear();
+        notifyChanged();
     }
 
     public Map<String, Object> pendingSnapshot() {
@@ -330,6 +361,7 @@ public final class ChatHistory {
         );
         entries.addLast(entry);
         trim(BridgeConfig.CONFIG.maxHistory.get());
+        notifyChanged();
         return entry;
     }
 

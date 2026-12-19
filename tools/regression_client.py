@@ -17,12 +17,15 @@ Environment:
 
 from __future__ import annotations
 
+import base64
 import datetime as _dt
 import json
 import os
 import re
 import shutil
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -179,11 +182,31 @@ def fetch_frame(step: str, wait: float = 0.8) -> dict[str, Any]:
     return result
 
 
+_WS_PORT: int | None = None
+
+
+def ws_port() -> int:
+    """Discover the WebSocket port exposed by /health (falls back to HTTP port + 1)."""
+    global _WS_PORT
+    if _WS_PORT is not None:
+        return _WS_PORT
+    try:
+        health = http_request("GET", "/health", timeout=5).get("json") or {}
+        port = health.get("wsPort")
+        if isinstance(port, (int, float)) and port > 0:
+            _WS_PORT = int(port)
+            return _WS_PORT
+    except Exception:
+        pass
+    _WS_PORT = PORT + 1
+    return _WS_PORT
+
+
 def probe_ws(step: str) -> dict[str, Any]:
     """Verify the WebSocket handshake upgrades and authenticates; do not stream frames."""
     import http.client
-    parsed = urllib.request.urlparse(BASE)
-    conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=10)
+    port = ws_port()
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
         conn.request("GET", "/ws", headers={
             "Connection": "Upgrade",
@@ -195,6 +218,7 @@ def probe_ws(step: str) -> dict[str, Any]:
         body = resp.read(64)
         record(step, {
             "status": resp.status,
+            "port": port,
             "upgrade": resp.getheader("Upgrade"),
             "accepted": resp.getheader("Sec-WebSocket-Accept") is not None,
             "bytes": len(body),
@@ -205,6 +229,195 @@ def probe_ws(step: str) -> dict[str, Any]:
         return {"status": None}
     finally:
         conn.close()
+
+
+class _WsClient:
+    """Tiny masked-client WebSocket helper for regression checks (RFC 6455 subset)."""
+
+    def __init__(self, sock: socket.socket, initial: bytes = b"") -> None:
+        self.sock = sock
+        self.buf = bytearray(initial)
+
+    def _read(self, n: int, timeout: float) -> bytes:
+        self.sock.settimeout(timeout)
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise ConnectionError("ws closed")
+            self.buf.extend(chunk)
+        out = bytes(self.buf[:n])
+        del self.buf[:n]
+        return out
+
+    def send_json(self, obj: dict[str, Any]) -> None:
+        payload = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        mask = os.urandom(4)
+        n = len(payload)
+        header = bytearray([0x81])
+        if n < 126:
+            header.append(0x80 | n)
+        elif n <= 0xFFFF:
+            header.append(0x80 | 126)
+            header += struct.pack(">H", n)
+        else:
+            header.append(0x80 | 127)
+            header += struct.pack(">Q", n)
+        header += mask
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self.sock.sendall(bytes(header) + masked)
+
+    def read_json(self, timeout: float) -> dict[str, Any]:
+        while True:
+            hdr = self._read(2, timeout)
+            opcode = hdr[0] & 0x0F
+            b1 = hdr[1]
+            masked = bool(b1 & 0x80)
+            ln = b1 & 0x7F
+            if ln == 126:
+                ln = struct.unpack(">H", self._read(2, timeout))[0]
+            elif ln == 127:
+                ln = struct.unpack(">Q", self._read(8, timeout))[0]
+            mask = self._read(4, timeout) if masked else None
+            data = self._read(ln, timeout)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            if opcode == 1:
+                return json.loads(data.decode("utf-8"))
+            if opcode == 8:
+                raise ConnectionError("ws close frame")
+            # opcode 9/10 (ping/pong) and other control frames are ignored.
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def _ws_open() -> _WsClient:
+    port = ws_port()
+    sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    req = (
+        f"GET /ws HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{port}\r\n"
+        f"Upgrade: websocket\r\n"
+        f"Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {key}\r\n"
+        f"Sec-WebSocket-Version: 13\r\n\r\n"
+    )
+    sock.sendall(req.encode("ascii"))
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        chunk = sock.recv(4096)
+        if not chunk:
+            raise ConnectionError("ws handshake closed")
+        buf += chunk
+    head, _, rest = buf.partition(b"\r\n\r\n")
+    status_line = head.split(b"\r\n", 1)[0]
+    if b" 101 " not in status_line:
+        raise ConnectionError("ws handshake failed: " + status_line.decode("utf-8", "replace"))
+    return _WsClient(sock, rest)
+
+
+def _ws_wait_for(client: _WsClient, predicate: Any, deadline_seconds: float) -> dict[str, Any] | None:
+    deadline = time.time() + deadline_seconds
+    while time.time() < deadline:
+        try:
+            msg = client.read_json(max(0.05, deadline - time.time()))
+        except (TimeoutError, socket.timeout):
+            continue
+        if predicate(msg):
+            return msg
+    return None
+
+
+def ws_session_check(step: str) -> dict[str, Any]:
+    """Full-duplex WS check: initial snapshots, RPC, chat push, frame subscribe/unsubscribe."""
+    summary: dict[str, Any] = {}
+    client: _WsClient | None = None
+    try:
+        client = _ws_open()
+        initial_types: list[str] = []
+        deadline = time.time() + 3.0
+        while time.time() < deadline and not {"chat", "connection"}.issubset(set(initial_types)):
+            try:
+                msg = client.read_json(max(0.05, deadline - time.time()))
+            except (TimeoutError, socket.timeout):
+                continue
+            if msg.get("type"):
+                initial_types.append(str(msg["type"]))
+        summary["initial_types"] = initial_types
+
+        client.send_json({"type": "request", "id": 1, "action": "refresh"})
+        resp = _ws_wait_for(
+            client,
+            lambda m: m.get("type") == "response" and m.get("id") == 1,
+            3.0,
+        )
+        data = (resp or {}).get("data") or {}
+        chat = data.get("chat") or {}
+        summary["refresh_ok"] = bool(resp and resp.get("ok"))
+        summary["refresh_has_connection"] = isinstance(data.get("connection"), dict)
+        summary["refresh_has_chat"] = isinstance(chat, dict) and isinstance(chat.get("messages"), list)
+
+        run_action("ws-chat-trigger", "chat", {"message": "ws push check"}, wait=0.5)
+        pushed = _ws_wait_for(
+            client,
+            lambda m: m.get("type") == "chat" and any(
+                "ws push check" in str(item.get("message", "")) for item in (m.get("messages") or [])
+            ),
+            4.0,
+        )
+        summary["chat_push_received"] = pushed is not None
+
+        client.send_json({"action": "subscribe", "args": {"frames": True}})
+        frame_msg = _ws_wait_for(client, lambda m: m.get("type") == "frame", 4.0)
+        summary["frame_push_received"] = bool(
+            frame_msg and frame_msg.get("mime") == "image/jpeg" and len(str(frame_msg.get("data", ""))) > 100
+        )
+        summary["frame_base64_chars"] = len(str((frame_msg or {}).get("data", "")))
+
+        client.send_json({"action": "subscribe", "args": {"frames": False}})
+        drain_until = time.time() + 0.8
+        while time.time() < drain_until:
+            try:
+                client.read_json(0.2)
+            except (TimeoutError, socket.timeout):
+                pass
+        stray_frames = 0
+        observe_until = time.time() + 1.5
+        while time.time() < observe_until:
+            try:
+                msg = client.read_json(0.3)
+            except (TimeoutError, socket.timeout):
+                continue
+            if msg.get("type") == "frame":
+                stray_frames += 1
+        summary["frames_after_unsubscribe"] = stray_frames
+
+        checks = [
+            summary.get("refresh_ok"),
+            summary.get("refresh_has_connection"),
+            summary.get("refresh_has_chat"),
+            summary.get("chat_push_received"),
+            summary.get("frame_push_received"),
+            stray_frames == 0,
+            "chat" in initial_types,
+            "connection" in initial_types,
+        ]
+        summary["ok"] = all(bool(x) for x in checks)
+        record(step, {"status": 200 if summary["ok"] else 500, **summary})
+        return summary
+    except (OSError, TimeoutError, socket.timeout, ConnectionError, ValueError, json.JSONDecodeError) as exc:
+        summary["error"] = f"{type(exc).__name__}: {exc}"
+        summary["ok"] = False
+        record(step, {"status": 500, **summary})
+        return summary
+    finally:
+        if client is not None:
+            client.close()
+            time.sleep(0.2)
 
 
 def capture(name: str) -> dict[str, Any]:
@@ -473,6 +686,7 @@ def main() -> int:
         })
         run_command("chat-system-check", "list", wait=1.0)
         system_messages = fetch_chat_messages("chat-messages-after-system")
+        ws_session_check("ws-session")
 
         run_command("ui-actionbar", 'title @s actionbar {"text":"REGRESSION_ACTIONBAR"}', wait=1.0)
         run_command("ui-title", 'title @s title {"text":"REGRESSION_TITLE"}', wait=1.0)

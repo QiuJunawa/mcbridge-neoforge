@@ -60,6 +60,7 @@ public final class BridgeServer {
             server.setExecutor(Executors.newFixedThreadPool(4));
             server.createContext("/", BridgeServer::handle);
             server.start();
+            BridgeWebSocket.start();
             Runtime.getRuntime().addShutdownHook(new Thread(BridgeServer::stop));
         } catch (IOException e) {
             throw new IllegalStateException("MC Bridge failed to bind " + mode.host() + ":" + port, e);
@@ -93,11 +94,6 @@ public final class BridgeServer {
                 handlePairing(exchange, path);
                 return;
             }
-            if ("/ws".equals(path)) {
-                BridgeWebSocket.handleUpgrade(exchange, API.get());
-                return;
-            }
-
             Principal principal = authenticate(exchange);
             if (principal == null) {
                 sendError(exchange, 401, "Unauthorized: missing or invalid bearer token.");
@@ -106,7 +102,13 @@ public final class BridgeServer {
 
             BridgeApi api = API.get();
             switch (path) {
-                case "/health" -> sendJson(exchange, 200, Map.of("ok", true, "status", "up"));
+                case "/health" -> {
+                    Map<String, Object> health = new LinkedHashMap<>();
+                    health.put("ok", true);
+                    health.put("status", "up");
+                    health.put("wsPort", BridgeWebSocket.activePort());
+                    sendJson(exchange, 200, health);
+                }
                 case "/info" -> sendJson(exchange, 200, info(api, principal));
                 case "/bridge/connection" -> handleConnection(exchange, api, principal);
                 case "/state" -> sendJson(exchange, 200, api.state());
@@ -149,6 +151,7 @@ public final class BridgeServer {
         out.put("version", McBridge.MOD_VERSION);
         out.put("bind_mode", BridgeConfig.CONFIG.bindMode.get().name());
         out.put("port", BridgeConfig.CONFIG.port.get());
+        out.put("wsPort", BridgeWebSocket.activePort());
         out.put("tools", List.copyOf(BridgeConfig.toolList()));
         out.put("caller", caller(principal));
         return out;
@@ -164,13 +167,14 @@ public final class BridgeServer {
         );
     }
 
-    private static Map<String, Object> connectionSnapshot(BridgeApi api, Principal principal) {
+    static Map<String, Object> connectionSnapshot(BridgeApi api, Principal principal) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ok", true);
         out.put("enabled", BridgeConfig.CONFIG.enabled.get());
         out.put("bindMode", BridgeConfig.CONFIG.bindMode.get().name());
         out.put("host", BridgeConfig.CONFIG.bindMode.get().host());
         out.put("port", BridgeConfig.CONFIG.port.get());
+        out.put("wsPort", BridgeWebSocket.activePort());
         out.put("allowCors", BridgeConfig.CONFIG.allowCors.get());
         out.put("tokenConfigured", !BridgeConfig.CONFIG.token.get().isBlank());
         out.put("lanAddresses", lanAddresses());
@@ -285,10 +289,11 @@ public final class BridgeServer {
         Map<String, Object> body = readJsonBody(exchange);
         applyChatConfig(body);
         BridgeConfig.SPEC.save();
+        ChatHistory.get().touch();
         sendJson(exchange, 200, ChatHistory.get().snapshot());
     }
 
-    private static void applyChatConfig(Map<String, Object> body) {
+    static void applyChatConfig(Map<String, Object> body) {
         if (body.containsKey("chatEnabled")) {
             BridgeConfig.CONFIG.chatEnabled.set(Json.asBool(body.get("chatEnabled"), BridgeConfig.CONFIG.chatEnabled.get()));
         }
@@ -387,10 +392,24 @@ public final class BridgeServer {
         }
 
         Map<String, Object> body = readJsonBody(exchange);
+        try {
+            sendJson(exchange, 200, performChatReply(api, principal, body));
+        } catch (IllegalArgumentException e) {
+            sendError(exchange, 400, e.getMessage());
+        } catch (Exception e) {
+            sendError(exchange, 500, e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * Shared chat-reply implementation used by both the HTTP endpoint and the
+     * WebSocket request channel. Throws {@link IllegalArgumentException} for
+     * validation errors and other exceptions for game-side failures.
+     */
+    static Map<String, Object> performChatReply(BridgeApi api, Principal principal, Map<String, Object> body) throws Exception {
         String message = Json.asString(body.get("message"), "").trim();
         if (message.isEmpty()) {
-            sendError(exchange, 400, "chat reply requires non-empty message.");
-            return;
+            throw new IllegalArgumentException("chat reply requires non-empty message.");
         }
         String target = Json.asString(body.get("target"), "").trim();
         String prefix = cleanReplyPrefix(Json.asString(body.get("prefix"), BridgeConfig.CONFIG.replyPrefix.get()));
@@ -412,25 +431,19 @@ public final class BridgeServer {
         };
 
         String action = "client".equals(api.side()) ? "chat" : "say";
-        try {
-            Object result = api.action(action, Map.of(
-                    "message", formatted,
-                    "target", target
-            ));
-            sendJson(exchange, 200, Map.of(
-                    "ok", true,
-                    "side", api.side(),
-                    "action", action,
-                    "prefix", prefix,
-                    "target", target,
-                    "message", formatted,
-                    "result", result
-            ));
-        } catch (IllegalArgumentException e) {
-            sendError(exchange, 400, e.getMessage());
-        } catch (Exception e) {
-            sendError(exchange, 500, e.getClass().getSimpleName() + ": " + e.getMessage());
-        }
+        Object result = api.action(action, Map.of(
+                "message", formatted,
+                "target", target
+        ));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("side", api.side());
+        out.put("action", action);
+        out.put("prefix", prefix);
+        out.put("target", target);
+        out.put("message", formatted);
+        out.put("result", result);
+        return out;
     }
 
     private static void handleChatClear(HttpExchange exchange, Principal principal) throws IOException {
